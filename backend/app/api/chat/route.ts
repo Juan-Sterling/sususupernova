@@ -1,4 +1,3 @@
-import { google } from '@ai-sdk/google';
 import {
   AssistantModelMessage,
   ModelMessage,
@@ -12,6 +11,7 @@ import { z } from 'zod';
 import { createAgentTools } from '@/lib/agent-tools';
 import { getCurrentMonthStart } from '@/lib/dates';
 import { getAdminDb, verifyUserRequest } from '@/lib/firebase-admin';
+import { getGeminiModel } from '@/lib/gemini';
 import { handleRouteError, jsonError } from '@/lib/http';
 import { isRateLimitError } from '@/lib/retry';
 import { AgentPreferences, buildSystemPrompt } from '@/lib/system-prompt';
@@ -191,7 +191,7 @@ export async function POST(request: Request) {
     });
 
     const result = streamText({
-      model: google('gemini-2.5-flash'),
+      model: getGeminiModel(),
       system,
       messages: modelMessages,
       tools,

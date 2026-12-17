@@ -1,9 +1,9 @@
-import { google } from '@ai-sdk/google';
 import { generateObject } from 'ai';
 import { Timestamp } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { advanceBillingDate } from '@/lib/dates';
 import { getAdminDb, verifyUserRequest } from '@/lib/firebase-admin';
+import { getGeminiModel } from '@/lib/gemini';
 import { handleRouteError, jsonError } from '@/lib/http';
 import { withGeminiRetry } from '@/lib/retry';
 import {
@@ -80,7 +80,7 @@ export async function POST(request: Request) {
     const { object: extracted } = await withGeminiRetry(
       () =>
         generateObject({
-          model: google('gemini-2.5-flash'),
+          model: getGeminiModel(),
           schema: extractedNotificationSchema,
           maxRetries: 0,
           prompt: [

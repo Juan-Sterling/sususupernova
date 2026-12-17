@@ -12,6 +12,7 @@ import { AppState, AppStateStatus } from 'react-native';
 import { sendParseNotificationToBackend } from './api';
 import {
   DEFAULT_PREFERENCES,
+  OWNER_UID,
   getFirebaseAuth,
   isAuthorizedOwner,
   isFirebaseConfigured,
@@ -151,9 +152,14 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
     const auth = getFirebaseAuth();
     const unsub = onAuthStateChanged(auth, async (nextUser) => {
       if (nextUser && !isAuthorizedOwner(nextUser)) {
+        const detectedUid = nextUser.uid;
         await logoutUser().catch(() => {});
         setUser(null);
-        setAuthError('Akses ditolak: Akun Google ini bukan pemilik aplikasi (OWNER_UID).');
+        setAuthError(
+          OWNER_UID === 'pending_uid'
+            ? `Setup awal: salin User UID Anda (${detectedUid}) ke EXPO_PUBLIC_OWNER_UID di mobile/.env dan ALLOWED_USER_UID di Vercel.`
+            : 'Akses ditolak: Akun Google ini bukan pemilik aplikasi (OWNER_UID).'
+        );
       } else {
         setUser(nextUser);
         setAuthError(null);

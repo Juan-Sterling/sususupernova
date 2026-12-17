@@ -50,8 +50,13 @@ export default function LoginScreen() {
         const provider = new GoogleAuthProvider();
         const res = await signInWithPopup(auth, provider);
         if (!isAuthorizedOwner(res.user)) {
+          const detectedUid = res.user.uid;
           await logoutUser();
-          setLocalError('Akses ditolak: Akun Google lain tidak memiliki akses OWNER_UID.');
+          setLocalError(
+            OWNER_UID === 'pending_uid'
+              ? `Setup awal: salin User UID Anda (${detectedUid}) ke EXPO_PUBLIC_OWNER_UID di mobile/.env dan ALLOWED_USER_UID di Vercel.`
+              : 'Akses ditolak: Akun Google lain tidak memiliki akses OWNER_UID.'
+          );
           return;
         }
         router.replace('/');
