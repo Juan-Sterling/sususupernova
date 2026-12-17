@@ -175,32 +175,35 @@ export function subscribePendingTransactions(
   onError: (error: Error) => void
 ) {
   const db = getDb();
+  // Query only by status to avoid requiring a custom Firestore composite index.
   const q = query(
     collection(db, 'transactions'),
-    where('status', '==', 'pending'),
-    orderBy('created_at', 'desc'),
-    limit(30)
+    where('status', '==', 'pending')
   );
 
   return onSnapshot(
     q,
     { includeMetadataChanges: true },
     (snap) => {
-      const items: Transaction[] = snap.docs.map((d) => {
-        const data = d.data();
-        return {
-          id: d.id,
-          amount: Number(data.amount ?? 0),
-          type: data.type === 'income' ? 'income' : 'expense',
-          category: String(data.category ?? 'Other'),
-          payment_method: String(data.payment_method ?? 'QRIS'),
-          description: String(data.description ?? ''),
-          status: 'pending',
-          raw_notification: typeof data.raw_notification === 'string' ? data.raw_notification : '',
-          created_at: serializeTs(data.created_at),
-          pendingSync: d.metadata.hasPendingWrites,
-        };
-      });
+      const items: Transaction[] = snap.docs
+        .map((d): Transaction => {
+          const data = d.data();
+          return {
+            id: d.id,
+            amount: Number(data.amount ?? 0),
+            type: data.type === 'income' ? 'income' : 'expense',
+            category: String(data.category ?? 'Other'),
+            payment_method: String(data.payment_method ?? 'QRIS'),
+            description: String(data.description ?? ''),
+            status: 'pending',
+            raw_notification:
+              typeof data.raw_notification === 'string' ? data.raw_notification : '',
+            created_at: serializeTs(data.created_at),
+            pendingSync: d.metadata.hasPendingWrites,
+          };
+        })
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+        .slice(0, 30);
       onData(items);
     },
     (err) => onError(err)
