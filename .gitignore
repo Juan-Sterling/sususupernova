@@ -1,0 +1,20 @@
+# Dependencies & build artifacts
+node_modules/
+.next/
+.expo/
+dist/
+build/
+
+# Environment variables
+.env*
+!.env.example
+
+# Vercel
+.vercel
+
+# Markdown docs (PRD, planning, notes)
+*.md
+
+# OS / Editor
+.DS_Store
+Thumbs.db

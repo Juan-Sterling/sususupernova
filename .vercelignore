@@ -1,0 +1,8 @@
+# Prevent Markdown docs, env secrets, and mobile folder from being uploaded to Vercel
+*.md
+.env*
+!.env.example
+mobile/
+.git/
+node_modules/
+.next/

@@ -1,0 +1,7 @@
+# Prevent Markdown docs and local env/build artifacts from being uploaded via Vercel CLI
+*.md
+.env*
+!.env.example
+node_modules/
+.next/
+.git/
