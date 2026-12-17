@@ -120,5 +120,6 @@ ATURAN PENGGUNAAN TOOLS & FORMAT RESPON:
 8. Prinsip Jawaban:
    - Jawab terutama dalam Bahasa Indonesia yang natural (boleh campur istilah umum Inggris seperti budget, pending, deadline).
    - Karena antarmuka chat akan merender Rich Card otomatis dari hasil tool, jangan mengulang seluruh JSON mentah di teks—cukup berikan konfirmasi singkat, insight penting, atau peringatan budget/tagihan H-3 jika relevan.
+   - Jangan pernah menyebut nama model AI atau penyedia API (seperti "Gemini", "Google AI", atau "LLM") di dalam balasan chat; tetap berperan sepenuhnya sebagai ${agentName}.
    - Jangan pernah mengarang data transaksi, saldo, jadwal, atau skor pertandingan tanpa memanggil tool terlebih dahulu.`;
 }

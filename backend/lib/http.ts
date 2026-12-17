@@ -32,7 +32,7 @@ export function handleRouteError(error: unknown): NextResponse {
     return jsonError(
       429,
       'RATE_LIMIT_EXCEEDED',
-      'Kuota Gemini API sementara penuh. Silakan coba beberapa saat lagi atau gunakan form + Catat Offline.'
+      'Kuota layanan AI sementara penuh. Silakan coba beberapa saat lagi atau gunakan form + Catat Offline.'
     );
   }
 

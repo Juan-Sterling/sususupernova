@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { Platform, useColorScheme } from 'react-native';
 import { ThemeColors, ThemeMode, darkColors, lightColors } from './tokens';
 
 const THEME_STORAGE_KEY = 'nova_theme_mode';
@@ -21,20 +22,33 @@ const ThemeContext = createContext<ThemeContextValue>({
 });
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [mode, setMode] = useState<ThemeMode>('dark');
+  const systemScheme = useColorScheme();
+  const [overrideMode, setOverrideMode] = useState<ThemeMode | null>(null);
+  const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
     AsyncStorage.getItem(THEME_STORAGE_KEY)
       .then((saved) => {
         if (saved === 'light' || saved === 'dark') {
-          setMode(saved);
+          setOverrideMode(saved);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setHydrated(true));
   }, []);
 
+  const mode: ThemeMode = overrideMode ?? (systemScheme === 'light' ? 'light' : 'dark');
+  const colors = mode === 'dark' ? darkColors : lightColors;
+
+  useEffect(() => {
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      document.documentElement.style.backgroundColor = colors.bg.primary;
+      document.body.style.backgroundColor = colors.bg.primary;
+    }
+  }, [colors.bg.primary]);
+
   const setThemeMode = (next: ThemeMode) => {
-    setMode(next);
+    setOverrideMode(next);
     AsyncStorage.setItem(THEME_STORAGE_KEY, next).catch(() => {});
   };
 
@@ -44,13 +58,13 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<ThemeContextValue>(
     () => ({
-      mode,
-      colors: mode === 'dark' ? darkColors : lightColors,
+      mode: hydrated ? mode : mode,
+      colors,
       isDark: mode === 'dark',
       toggleTheme,
       setThemeMode,
     }),
-    [mode]
+    [mode, colors, hydrated]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

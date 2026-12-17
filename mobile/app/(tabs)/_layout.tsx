@@ -2,13 +2,18 @@ import { Tabs } from 'expo-router';
 import React from 'react';
 import { BottomDockNav, DockRouteName } from '@/components/common/BottomDockNav';
 import { useNova } from '@/services/NovaContext';
+import { useTheme } from '@/theme/ThemeContext';
 
 export default function TabsLayout() {
   const { setQuickAddVisible, setStudioVisible } = useNova();
+  const { colors } = useTheme();
 
   return (
     <Tabs
-      screenOptions={{ headerShown: false }}
+      screenOptions={{
+        headerShown: false,
+        sceneStyle: { backgroundColor: colors.bg.primary },
+      }}
       tabBar={({ state, navigation }) => {
         const currentName = (state.routes[state.index]?.name ?? 'chat') as DockRouteName;
         return (

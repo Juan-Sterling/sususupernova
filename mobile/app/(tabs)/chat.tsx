@@ -182,7 +182,11 @@ export default function ChatScreen() {
         setRateLimitError(err.message);
         setMessages((prev) => prev.filter((m) => m.id !== assistantId));
       } else {
-        const msg = err instanceof Error ? err.message : 'Gagal terhubung ke server Nova.';
+        const rawMsg = err instanceof Error ? err.message : '';
+        const msg =
+          !rawMsg || /gemini|models\//i.test(rawMsg)
+            ? 'Gagal terhubung ke layanan AI. Silakan coba lagi.'
+            : rawMsg;
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId ? { ...m, text: msg, isError: true } : m
@@ -196,11 +200,11 @@ export default function ChatScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: colors.bg.primary }]} edges={['top']}>
-      {/* Sticky Header */}
+      {/* Sticky Companion Header Stage */}
       <View
         style={[
           styles.header,
-          { backgroundColor: colors.bg.surface, borderBottomColor: colors.border.subtle },
+          { backgroundColor: colors.hero.sky },
         ]}
       >
         <View style={styles.headerLeft}>
@@ -234,11 +238,11 @@ export default function ChatScreen() {
             accessibilityLabel="Buka Morning Briefing"
             style={({ pressed }) => [
               styles.iconBtn,
-              { backgroundColor: colors.bg.elevated },
+              { backgroundColor: colors.bg.surface },
               pressed && { opacity: 0.75 },
             ]}
           >
-            <Ionicons name="sunny-outline" size={18} color={colors.accent.secondary} />
+            <Ionicons name="calendar-outline" size={18} color={colors.accent.secondary} />
           </Pressable>
 
           <Pressable
@@ -247,12 +251,12 @@ export default function ChatScreen() {
             accessibilityLabel={isDark ? 'Ganti ke Warm Light Mode' : 'Ganti ke Dark OLED Mode'}
             style={({ pressed }) => [
               styles.iconBtn,
-              { backgroundColor: colors.bg.elevated },
+              { backgroundColor: colors.bg.surface },
               pressed && { opacity: 0.75 },
             ]}
           >
             <Ionicons
-              name={isDark ? 'contrast-outline' : 'moon-outline'}
+              name={isDark ? 'sunny-outline' : 'moon-outline'}
               size={18}
               color={colors.text.primary}
             />
@@ -331,7 +335,7 @@ export default function ChatScreen() {
                           {preferences.agent_name} sedang memproses...
                         </Text>
                         <Text style={[styles.stateDesc, { color: colors.text.secondary }]}>
-                          Menjalankan penalaran dan Agent Tools Gemini
+                          Menjalankan penalaran dan alat bantu asisten
                         </Text>
                       </View>
                     </View>
@@ -562,7 +566,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.md,
-    borderBottomWidth: 1,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
     gap: spacing.sm,
   },
   headerLeft: {

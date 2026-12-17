@@ -207,7 +207,7 @@ export async function sendParseNotificationToBackend(payload: {
   });
 
   if (response.status === 429) {
-    throw new ApiRateLimitError('Rate limit Gemini API (429)');
+    throw new ApiRateLimitError('Kuota layanan AI penuh (429)');
   }
 
   if (!response.ok) {

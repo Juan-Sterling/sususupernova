@@ -201,10 +201,11 @@ export async function POST(request: Request) {
 
     return result.toUIMessageStreamResponse({
       onError: (error) => {
+        console.error('[api/chat] stream error:', error);
         if (isRateLimitError(error)) {
-          return 'Kuota Gemini API sedang penuh (429). Coba sebentar lagi atau catat sementara via tombol + Catat Offline ya!';
+          return 'Kuota layanan AI sedang penuh sementara. Coba sebentar lagi atau catat dulu lewat tombol + Catat Offline ya!';
         }
-        return error instanceof Error ? error.message : 'Terjadi kesalahan saat memproses AI.';
+        return 'Maaf, asisten sedang mengalami kendala memproses permintaan. Silakan coba beberapa saat lagi.';
       },
     });
   } catch (error) {
