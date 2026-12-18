@@ -1,21 +1,37 @@
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Notifications from 'expo-notifications';
 import { useRouter } from 'expo-router';
 import React, { useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CharacterAvatar } from '@/components/avatar/CharacterAvatar';
 import { ScenicHorizon } from '@/components/common/ScenicHorizon';
+import { setStoredOnboardingCompleted } from '@/services/mmkv';
+import { useNova } from '@/services/NovaContext';
+import { repoSavePreferences } from '@/services/repository';
 import { useTheme } from '@/theme/ThemeContext';
 import { radii, spacing, typography } from '@/theme/tokens';
-
-const ONBOARDING_KEY = 'nova_onboarding_completed';
+import { PersonaTone } from '@/types/nova';
 
 export default function OnboardingScreen() {
   const { colors } = useTheme();
+  const { appMode, preferences } = useNova();
   const router = useRouter();
+
+  const [greeting, setGreeting] = useState(preferences.user_greeting || 'Kak');
+  const [budgetText, setBudgetText] = useState(String(preferences.monthly_budget_limit || 3000000));
+  const [tone, setTone] = useState<PersonaTone>(preferences.persona_tone || 'chic_energetic');
+
   const [notifAccessGranted, setNotifAccessGranted] = useState(false);
   const [alarmGranted, setAlarmGranted] = useState(false);
   const [batteryGranted, setBatteryGranted] = useState(false);
@@ -51,7 +67,19 @@ export default function OnboardingScreen() {
   };
 
   const handleContinue = async () => {
-    await AsyncStorage.setItem(ONBOARDING_KEY, 'true').catch(() => {});
+    if (appMode === 'guest') {
+      const parsedBudget = Number(budgetText.replace(/[^\d]/g, '')) || 3000000;
+      await repoSavePreferences(
+        {
+          user_greeting: greeting.trim() || 'Kak',
+          monthly_budget_limit: parsedBudget,
+          persona_tone: tone,
+        },
+        'guest'
+      ).catch(() => {});
+    }
+
+    setStoredOnboardingCompleted(true);
     router.replace('/(tabs)/chat');
   };
 
@@ -107,20 +135,115 @@ export default function OnboardingScreen() {
         </View>
       </ScenicHorizon>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.headerBlock}>
-          <Text style={[styles.title, { color: colors.text.primary }]}>Setup Izin Sistem</Text>
+          <Text style={[styles.title, { color: colors.text.primary }]}>
+            {appMode === 'guest' ? 'Setup Guest & Izin Sideload' : 'Setup Izin Sistem'}
+          </Text>
           <Text style={[styles.subtitle, { color: colors.text.secondary }]}>
-            Aktifkan izin Samsung One UI agar Nova menangkap notifikasi QRIS dan pengingat tagihan tepat waktu.
+            {appMode === 'guest'
+              ? 'Isi profil lokal lalu ikuti panduan izin Android 13+ di Samsung One UI.'
+              : 'Aktifkan izin Samsung One UI agar Nova menangkap notifikasi QRIS dan pengingat tagihan tepat waktu.'}
           </Text>
         </View>
+
+        {appMode === 'guest' && (
+          <View
+            style={[
+              styles.profileCard,
+              { backgroundColor: colors.bg.surface, borderColor: colors.border.subtle },
+            ]}
+          >
+            <Text style={[styles.profileTitle, { color: colors.text.secondary }]}>
+              Profil Lokal (Guest Mode)
+            </Text>
+
+            <View style={styles.profileRow}>
+              <View style={styles.profileField}>
+                <Text style={[styles.fieldLabel, { color: colors.text.secondary }]}>
+                  Panggilan
+                </Text>
+                <TextInput
+                  value={greeting}
+                  onChangeText={setGreeting}
+                  placeholder="Kak"
+                  placeholderTextColor={colors.text.secondary}
+                  style={[
+                    styles.miniInput,
+                    {
+                      backgroundColor: colors.bg.elevated,
+                      color: colors.text.primary,
+                      borderColor: colors.border.subtle,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.profileField}>
+                <Text style={[styles.fieldLabel, { color: colors.text.secondary }]}>
+                  Budget / Bln (Rp)
+                </Text>
+                <TextInput
+                  value={budgetText}
+                  onChangeText={setBudgetText}
+                  keyboardType="numeric"
+                  placeholder="3000000"
+                  placeholderTextColor={colors.text.secondary}
+                  style={[
+                    styles.miniInput,
+                    {
+                      backgroundColor: colors.bg.elevated,
+                      color: colors.text.primary,
+                      borderColor: colors.border.subtle,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+
+            <View style={styles.toneRow}>
+              {(
+                [
+                  { id: 'chic_energetic', label: 'Chic' },
+                  { id: 'cool_swag', label: 'Swag' },
+                  { id: 'casual_bestie', label: 'Bestie' },
+                ] as const
+              ).map((item) => {
+                const active = tone === item.id;
+                return (
+                  <Pressable
+                    key={item.id}
+                    onPress={() => setTone(item.id)}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    style={[
+                      styles.toneChip,
+                      {
+                        backgroundColor: active ? colors.accent.secondaryBtn : colors.bg.elevated,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.toneText,
+                        { color: active ? colors.text.onAccent : colors.text.primary },
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        )}
 
         <View style={styles.list}>
           {renderPermissionRow({
             icon: 'notifications-outline',
             iconColor: colors.accent.secondary,
-            title: 'Notification Access',
-            desc: 'Auto-capture QRIS myBCA, GoPay, OVO, DANA',
+            title: '1. Restricted Settings & Notification Access',
+            desc: 'App Info > ⋮ > Izinkan setelan terbatas (APK) untuk auto-capture QRIS',
             granted: notifAccessGranted,
             onPress: handleOpenNotificationAccess,
           })}
@@ -128,7 +251,7 @@ export default function OnboardingScreen() {
           {renderPermissionRow({
             icon: 'shield-outline',
             iconColor: colors.accent.secondary,
-            title: 'Notifications & Exact Alarm',
+            title: '2. Notifications & Exact Alarm',
             desc: 'Pengingat tagihan langganan H-3 dan H-0',
             granted: alarmGranted,
             onPress: handleRequestNotificationsAndAlarm,
@@ -137,7 +260,7 @@ export default function OnboardingScreen() {
           {renderPermissionRow({
             icon: 'battery-charging-outline',
             iconColor: colors.status.warningText,
-            title: 'Battery Optimization',
+            title: '3. Battery Optimization (Unrestricted)',
             desc: 'Samsung One UI: Pilih Unrestricted',
             granted: batteryGranted,
             onPress: handleOpenBatterySettings,
@@ -172,16 +295,61 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: spacing.xl,
-    gap: spacing.xl,
+    gap: spacing.lg,
   },
   headerBlock: {
-    gap: spacing.sm,
+    gap: spacing.xs,
   },
   title: {
     ...typography.displayMetric,
   },
   subtitle: {
     ...typography.body,
+  },
+  profileCard: {
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    gap: spacing.md,
+  },
+  profileTitle: {
+    ...typography.caption,
+    fontWeight: '700',
+  },
+  profileRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  profileField: {
+    flex: 1,
+    gap: 4,
+  },
+  fieldLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  miniInput: {
+    borderRadius: radii.md,
+    borderWidth: 1,
+    paddingHorizontal: spacing.sm,
+    minHeight: 40,
+    ...typography.body,
+    fontSize: 13,
+  },
+  toneRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  toneChip: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toneText: {
+    ...typography.caption,
+    fontWeight: '700',
   },
   list: {
     gap: spacing.md,
@@ -200,6 +368,7 @@ const styles = StyleSheet.create({
   },
   permTitle: {
     ...typography.heading2,
+    fontSize: 14,
   },
   permDesc: {
     ...typography.caption,

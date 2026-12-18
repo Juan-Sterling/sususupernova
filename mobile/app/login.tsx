@@ -29,7 +29,7 @@ import { radii, spacing, typography } from '@/theme/tokens';
 
 export default function LoginScreen() {
   const { colors } = useTheme();
-  const { authError } = useNova();
+  const { authError, selectAppMode } = useNova();
   const router = useRouter();
   const [localError, setLocalError] = useState<string | null>(null);
   const [googleIdTokenInput, setGoogleIdTokenInput] = useState('');
@@ -164,6 +164,24 @@ export default function LoginScreen() {
               {loading ? 'Memverifikasi...' : 'Masuk dengan Google'}
             </Text>
           </Pressable>
+
+          <Pressable
+            onPress={() => {
+              selectAppMode(null);
+              router.replace('/welcome');
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Kembali pilih mode aplikasi"
+            style={({ pressed }) => [
+              styles.backModeBtn,
+              { borderColor: colors.border.subtle },
+              pressed && { opacity: 0.75 },
+            ]}
+          >
+            <Text style={[styles.backModeText, { color: colors.text.secondary }]}>
+              Kembali ke Pilih Mode (Guest / Owner)
+            </Text>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -232,5 +250,16 @@ const styles = StyleSheet.create({
   },
   ctaText: {
     ...typography.heading2,
+  },
+  backModeBtn: {
+    minHeight: 44,
+    borderRadius: radii.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backModeText: {
+    ...typography.caption,
+    fontWeight: '600',
   },
 });

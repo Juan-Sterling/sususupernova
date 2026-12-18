@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { tool } from 'ai';
 import { Firestore, Timestamp } from 'firebase-admin/firestore';
 import { z } from 'zod';
@@ -9,17 +10,66 @@ import {
 } from './dates';
 import { fetchSportsUpdate } from './sports';
 
-export interface ToolContext {
-  db: Firestore;
+export interface GuestLocalContext {
+  monthlySpent?: number;
+  monthlyBudgetLimit?: number;
+  subscriptions?: Array<{
+    id: string;
+    name: string;
+    amount: number;
+    billing_cycle: 'monthly' | 'yearly';
+    next_billing_date: string;
+    payment_method: string;
+    is_active: boolean;
+    remind_days_before: number;
+  }>;
+  tasks?: Array<{
+    id: string;
+    title: string;
+    scheduled_at: string;
+    is_completed: boolean;
+  }>;
+  vaultItems?: Array<{
+    id: string;
+    title: string;
+    summary: string;
+    source_type: 'YouTube' | 'Article' | 'Note';
+    source_url: string;
+    tags: string[];
+    created_at: string;
+  }>;
 }
 
-async function computeMonthlyBudgetStatus(db: Firestore, limitOverride?: number) {
+export interface ToolContext {
+  db?: Firestore | null;
+  mode?: 'owner' | 'guest';
+  guestContext?: GuestLocalContext;
+}
+
+function buildBudgetSummary(monthlySpent: number, monthlyLimit: number) {
+  const usagePercent = monthlyLimit > 0 ? Math.round((monthlySpent / monthlyLimit) * 100) : 0;
+  return {
+    monthlySpent,
+    monthlyLimit,
+    usagePercent,
+    isWarning: monthlyLimit > 0 && usagePercent >= 80,
+  };
+}
+
+async function computeMonthlyBudgetStatus(
+  ctx: ToolContext,
+  limitOverride?: number
+) {
+  if (ctx.mode === 'guest' || !ctx.db) {
+    const spent = ctx.guestContext?.monthlySpent ?? 0;
+    const limit = limitOverride ?? ctx.guestContext?.monthlyBudgetLimit ?? 0;
+    return buildBudgetSummary(spent, limit);
+  }
+
+  const db = ctx.db;
   const monthStart = getCurrentMonthStart();
   const [txSnap, prefSnap] = await Promise.all([
-    db
-      .collection('transactions')
-      .where('created_at', '>=', monthStart)
-      .get(),
+    db.collection('transactions').where('created_at', '>=', monthStart).get(),
     limitOverride !== undefined
       ? Promise.resolve(null)
       : db.collection('agent_memory').doc('preferences').get(),
@@ -38,28 +88,52 @@ async function computeMonthlyBudgetStatus(db: Firestore, limitOverride?: number)
     limitOverride ??
     (typeof prefData?.monthly_budget_limit === 'number' ? prefData.monthly_budget_limit : 0);
 
-  const usagePercent = monthlyLimit > 0 ? Math.round((monthlySpent / monthlyLimit) * 100) : 0;
-
-  return {
-    monthlySpent,
-    monthlyLimit,
-    usagePercent,
-    isWarning: monthlyLimit > 0 && usagePercent >= 80,
-  };
+  return buildBudgetSummary(monthlySpent, monthlyLimit);
 }
 
-export function createAgentTools({ db }: ToolContext) {
+function parseMemoryValue(key: string, rawValue: string): unknown {
+  if (key === 'monthly_budget_limit') {
+    const num = Number(String(rawValue).replace(/[^\d.-]/g, ''));
+    if (!Number.isNaN(num) && num >= 0) return num;
+  }
+  if (key === 'voice_enabled') {
+    return rawValue === 'true';
+  }
+  if (key === 'favorite_teams') {
+    try {
+      return JSON.parse(rawValue);
+    } catch {
+      return { custom: [rawValue] };
+    }
+  }
+  const trimmed = rawValue.trim();
+  if (
+    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+    (trimmed.startsWith('[') && trimmed.endsWith(']'))
+  ) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return rawValue;
+    }
+  }
+  return rawValue;
+}
+
+export function createAgentTools(ctx: ToolContext) {
+  const isGuest = ctx.mode === 'guest' || !ctx.db;
+
   return {
     log_transaction: tool({
       description:
-        'Catat transaksi pengeluaran atau pemasukan ke Firestore dan tampilkan Finance Card.',
+        'Catat transaksi pengeluaran atau pemasukan dan tampilkan Finance Card.',
       inputSchema: z.object({
         amount: z.number().positive().describe('Nominal transaksi dalam Rupiah (angka positif).'),
         type: z.enum(['expense', 'income']).describe('Jenis transaksi: expense atau income.'),
         category: z
           .string()
           .describe(
-            'Kategori transaksi: Food & Drink, Transport, Bills, Shopping, Entertainment, Subscriptions, Salary, atau Other.'
+            'Kategori pengeluaran (Food & Drink, Transport, Bills, Shopping, Entertainment, Subscriptions, Other) atau pemasukan (Salary, Transfer Masuk, Freelance, Cashback, Refund, Lainnya).'
           ),
         payment_method: z
           .string()
@@ -83,14 +157,26 @@ export function createAgentTools({ db }: ToolContext) {
           created_at: createdAt,
         };
 
-        const docRef = await db.collection('transactions').add(docData);
-        const budgetSummary = await computeMonthlyBudgetStatus(db);
+        let txId = `tx-${crypto.randomUUID()}`;
+        if (!isGuest && ctx.db) {
+          const docRef = await ctx.db.collection('transactions').add(docData);
+          txId = docRef.id;
+        }
+
+        const prevSpent = ctx.guestContext?.monthlySpent ?? 0;
+        const nextGuestSpent =
+          input.type === 'expense' && input.status === 'confirmed'
+            ? prevSpent + input.amount
+            : prevSpent;
+        const budgetSummary = isGuest
+          ? buildBudgetSummary(nextGuestSpent, ctx.guestContext?.monthlyBudgetLimit ?? 0)
+          : await computeMonthlyBudgetStatus(ctx);
 
         return {
           success: true,
           cardType: 'finance' as const,
           transaction: {
-            id: docRef.id,
+            id: txId,
             ...docData,
             created_at: createdAt.toDate().toISOString(),
           },
@@ -134,7 +220,102 @@ export function createAgentTools({ db }: ToolContext) {
           .describe('Jumlah hari pengingat sebelum jatuh tempo (default 3).'),
       }),
       execute: async (input) => {
-        const col = db.collection('subscriptions');
+        if (isGuest || !ctx.db) {
+          const localSubs = ctx.guestContext?.subscriptions ?? [];
+
+          if (input.action === 'create') {
+            const cycle = input.billing_cycle ?? 'monthly';
+            const nextDateIso = input.next_billing_date
+              ? parseIsoToTimestamp(input.next_billing_date).toDate().toISOString()
+              : advanceBillingDate(new Date(), cycle).toISOString();
+            return {
+              success: true,
+              cardType: 'subscription' as const,
+              action: 'create',
+              subscription: {
+                id: `sub-${crypto.randomUUID()}`,
+                name: input.name?.trim() || 'Langganan Baru',
+                amount: input.amount ?? 0,
+                billing_cycle: cycle,
+                next_billing_date: nextDateIso,
+                payment_method: input.payment_method || 'E-Wallet',
+                is_active: input.is_active ?? true,
+                remind_days_before: input.remind_days_before ?? 3,
+              },
+            };
+          }
+
+          if (input.action === 'list') {
+            const nowMs = Date.now();
+            const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+            let totalMonthlyFixedCost = 0;
+            let upcomingCount = 0;
+            for (const sub of localSubs) {
+              if (!sub.is_active) continue;
+              totalMonthlyFixedCost +=
+                sub.billing_cycle === 'yearly' ? Math.round(sub.amount / 12) : sub.amount;
+              const nextMs = new Date(sub.next_billing_date).getTime();
+              if (nextMs >= nowMs - 24 * 60 * 60 * 1000 && nextMs <= nowMs + sevenDaysMs) {
+                upcomingCount += 1;
+              }
+            }
+            return {
+              success: true,
+              cardType: 'subscription' as const,
+              action: 'list',
+              subscriptions: localSubs,
+              totalMonthlyFixedCost,
+              upcomingCount,
+            };
+          }
+
+          const search = (input.name ?? '').toLowerCase();
+          const matched =
+            localSubs.find((s) => s.id === input.subscription_id) ??
+            localSubs.find((s) => search && s.name.toLowerCase().includes(search));
+
+          if (!matched) {
+            return {
+              success: false,
+              cardType: 'subscription' as const,
+              action: input.action,
+              message: `Langganan "${input.name ?? input.subscription_id ?? ''}" tidak ditemukan.`,
+            };
+          }
+
+          if (input.action === 'delete') {
+            return {
+              success: true,
+              cardType: 'subscription' as const,
+              action: 'delete',
+              deletedId: matched.id,
+              name: matched.name,
+            };
+          }
+
+          const updatedSub = {
+            ...matched,
+            name: input.name ?? matched.name,
+            amount: input.amount ?? matched.amount,
+            billing_cycle: input.billing_cycle ?? matched.billing_cycle,
+            next_billing_date: input.next_billing_date ?? matched.next_billing_date,
+            payment_method: input.payment_method ?? matched.payment_method,
+            is_active:
+              input.action === 'toggle'
+                ? (input.is_active ?? !matched.is_active)
+                : (input.is_active ?? matched.is_active),
+            remind_days_before: input.remind_days_before ?? matched.remind_days_before,
+          };
+
+          return {
+            success: true,
+            cardType: 'subscription' as const,
+            action: input.action,
+            subscription: updatedSub,
+          };
+        }
+
+        const col = ctx.db.collection('subscriptions');
 
         if (input.action === 'create') {
           const name = input.name?.trim() || 'Langganan Baru';
@@ -237,7 +418,6 @@ export function createAgentTools({ db }: ToolContext) {
           };
         }
 
-        // list
         const snap = await col.orderBy('next_billing_date', 'asc').get();
         const nowMs = Date.now();
         const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
@@ -302,7 +482,75 @@ export function createAgentTools({ db }: ToolContext) {
         is_completed: z.boolean().optional().describe('Status selesai tugas.'),
       }),
       execute: async (input) => {
-        const col = db.collection('tasks_schedules');
+        if (isGuest || !ctx.db) {
+          const localTasks = ctx.guestContext?.tasks ?? [];
+          const thirtyMinMs = 30 * 60 * 1000;
+
+          if (input.action === 'create') {
+            const title = input.title?.trim() || 'Tugas Baru';
+            const scheduledTs = parseIsoToTimestamp(input.scheduled_at);
+            const targetMs = scheduledTs.toMillis();
+            const conflicts = localTasks
+              .filter((t) => !t.is_completed && Math.abs(new Date(t.scheduled_at).getTime() - targetMs) <= thirtyMinMs);
+
+            return {
+              success: true,
+              cardType: 'schedule' as const,
+              action: 'create',
+              task: {
+                id: `task-${crypto.randomUUID()}`,
+                title,
+                scheduled_at: scheduledTs.toDate().toISOString(),
+                is_completed: false,
+              },
+              conflicts,
+            };
+          }
+
+          if (input.action === 'list') {
+            return {
+              success: true,
+              cardType: 'schedule' as const,
+              action: 'list',
+              tasks: localTasks.slice(0, 25),
+            };
+          }
+
+          const search = (input.title ?? '').toLowerCase();
+          const matched =
+            localTasks.find((t) => t.id === input.task_id) ??
+            localTasks.find((t) => search && t.title.toLowerCase().includes(search));
+
+          if (!matched) {
+            return {
+              success: false,
+              cardType: 'schedule' as const,
+              action: input.action,
+              message: `Tugas "${input.title ?? input.task_id ?? ''}" tidak ditemukan.`,
+            };
+          }
+
+          if (input.action === 'delete') {
+            return {
+              success: true,
+              cardType: 'schedule' as const,
+              action: 'delete',
+              deletedId: matched.id,
+            };
+          }
+
+          return {
+            success: true,
+            cardType: 'schedule' as const,
+            action: 'complete',
+            task: {
+              ...matched,
+              is_completed: input.is_completed ?? true,
+            },
+          };
+        }
+
+        const col = ctx.db.collection('tasks_schedules');
 
         if (input.action === 'create') {
           const title = input.title?.trim() || 'Tugas Baru';
@@ -310,9 +558,7 @@ export function createAgentTools({ db }: ToolContext) {
           const targetMs = scheduledTs.toMillis();
           const thirtyMinMs = 30 * 60 * 1000;
 
-          const conflictSnap = await col
-            .where('is_completed', '==', false)
-            .get();
+          const conflictSnap = await col.where('is_completed', '==', false).get();
 
           const conflicts = conflictSnap.docs
             .map((d) => {
@@ -401,7 +647,6 @@ export function createAgentTools({ db }: ToolContext) {
           };
         }
 
-        // list
         const snap = await col.orderBy('scheduled_at', 'asc').limit(25).get();
         const tasks = snap.docs.map((doc) => {
           const data = doc.data();
@@ -438,7 +683,47 @@ export function createAgentTools({ db }: ToolContext) {
         query: z.string().optional().describe('Kata kunci pencarian saat action=search.'),
       }),
       execute: async (input) => {
-        const col = db.collection('knowledge_vault');
+        if (isGuest || !ctx.db) {
+          if (input.action === 'save') {
+            return {
+              success: true,
+              cardType: 'research' as const,
+              action: 'save',
+              item: {
+                id: `vault-${crypto.randomUUID()}`,
+                title: input.title?.trim() || 'Catatan Vault',
+                summary: input.summary?.trim() || '',
+                source_type: input.source_type ?? 'Note',
+                source_url: input.source_url?.trim() || '',
+                tags: input.tags ?? [],
+                created_at: new Date().toISOString(),
+              },
+            };
+          }
+
+          const rawQuery = (input.query ?? input.title ?? '').trim().toLowerCase();
+          const filterTags = (input.tags ?? []).map((t) => t.toLowerCase());
+          const items = (ctx.guestContext?.vaultItems ?? [])
+            .filter((item) => {
+              if (!rawQuery && filterTags.length === 0) return true;
+              const haystack = `${item.title} ${item.summary} ${item.tags.join(' ')}`.toLowerCase();
+              const matchesQuery = !rawQuery || haystack.includes(rawQuery);
+              const matchesTags =
+                filterTags.length === 0 ||
+                filterTags.some((t) => item.tags.some((it) => it.toLowerCase().includes(t)));
+              return matchesQuery && matchesTags;
+            })
+            .slice(0, 10);
+
+          return {
+            success: true,
+            cardType: 'research' as const,
+            action: 'search',
+            items,
+          };
+        }
+
+        const col = ctx.db.collection('knowledge_vault');
 
         if (input.action === 'save') {
           const createdAt = Timestamp.now();
@@ -463,7 +748,6 @@ export function createAgentTools({ db }: ToolContext) {
           };
         }
 
-        // search
         const snap = await col.orderBy('created_at', 'desc').limit(100).get();
         const rawQuery = (input.query ?? input.title ?? '').trim().toLowerCase();
         const filterTags = (input.tags ?? []).map((t) => t.toLowerCase());
@@ -525,7 +809,7 @@ export function createAgentTools({ db }: ToolContext) {
 
     update_agent_memory: tool({
       description:
-        'Perbarui preferensi jangka panjang dan pengaturan karakter di dokumen agent_memory/preferences.',
+        'Perbarui preferensi jangka panjang dan pengaturan karakter di preferensi agen.',
       inputSchema: z.object({
         key: z
           .string()
@@ -540,44 +824,18 @@ export function createAgentTools({ db }: ToolContext) {
       }),
       execute: async (input) => {
         const key = input.key.trim();
-        let parsedValue: unknown = input.value;
+        const parsedValue = parseMemoryValue(key, input.value);
 
-        if (key === 'monthly_budget_limit') {
-          const num = Number(String(input.value).replace(/[^\d.-]/g, ''));
-          if (!Number.isNaN(num) && num >= 0) {
-            parsedValue = num;
-          }
-        } else if (key === 'voice_enabled') {
-          parsedValue = input.value === 'true';
-        } else if (key === 'favorite_teams') {
-          try {
-            parsedValue = JSON.parse(input.value);
-          } catch {
-            parsedValue = { custom: [input.value] };
-          }
-        } else {
-          // Try JSON parse if it looks like JSON object/array
-          const trimmed = input.value.trim();
-          if (
-            (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-            (trimmed.startsWith('[') && trimmed.endsWith(']'))
-          ) {
-            try {
-              parsedValue = JSON.parse(trimmed);
-            } catch {
-              parsedValue = input.value;
-            }
-          }
+        if (!isGuest && ctx.db) {
+          const prefRef = ctx.db.collection('agent_memory').doc('preferences');
+          await prefRef.set(
+            {
+              [key]: parsedValue,
+              updated_at: Timestamp.now(),
+            },
+            { merge: true }
+          );
         }
-
-        const prefRef = db.collection('agent_memory').doc('preferences');
-        await prefRef.set(
-          {
-            [key]: parsedValue,
-            updated_at: Timestamp.now(),
-          },
-          { merge: true }
-        );
 
         return {
           success: true,

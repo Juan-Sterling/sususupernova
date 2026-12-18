@@ -2,7 +2,9 @@ import NetInfo from '@react-native-community/netinfo';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import { sendParseNotificationToBackend } from './api';
-import { updateTransaction } from './firebase';
+import { guestInsertTransaction } from './guest-sqlite';
+import { getStoredAppMode } from './mmkv';
+import { repoUpdateTransaction } from './repository';
 import {
   DuplicateNotificationTracker,
   extractQuickAmount,
@@ -61,7 +63,7 @@ export function attachNotificationActionListener() {
     if (!txId) return;
 
     if (actionId === 'CONFIRM_NOW') {
-      await updateTransaction(txId, { status: 'confirmed' }).catch(() => {});
+      await repoUpdateTransaction(txId, { status: 'confirmed' }).catch(() => {});
     }
   });
 }
@@ -157,20 +159,42 @@ export async function handleIncomingPaymentNotification(raw: {
   }
 
   try {
-    const res = await sendParseNotificationToBackend({
-      packageName,
-      title: sanitizeNotificationText(title),
-      sanitizedText,
-      timestamp,
-    });
+    const mode = getStoredAppMode() ?? 'owner';
+    const res = await sendParseNotificationToBackend(
+      {
+        packageName,
+        title: sanitizeNotificationText(title),
+        sanitizedText,
+        timestamp,
+      },
+      mode
+    );
 
-    if (res.isTransaction && res.status === 'pending' && res.extracted && res.transactionId) {
+    let txId = res.transactionId;
+    if (mode === 'guest' && res.isTransaction && res.extracted) {
+      const saved = await guestInsertTransaction({
+        amount: res.extracted.amount,
+        type: res.extracted.type ?? 'expense',
+        category: res.extracted.category,
+        payment_method: res.extracted.payment_method,
+        description: res.extracted.description,
+        status: 'pending',
+        raw_notification: sanitizedText,
+        created_at: new Date(timestamp).toISOString(),
+      });
+      txId = saved.id;
+    }
+
+    if (res.isTransaction && res.status === 'pending' && res.extracted && txId) {
       await Notifications.scheduleNotificationAsync({
         content: {
-          title: 'Transaksi QRIS terdeteksi',
+          title:
+            res.extracted.type === 'income'
+              ? 'Pemasukan Terdeteksi'
+              : 'Transaksi QRIS Terdeteksi',
           body: `${res.extracted.description} (${formatRupiah(res.extracted.amount)}) via ${res.extracted.payment_method}`,
           categoryIdentifier: QRIS_CATEGORY_ID,
-          data: { transactionId: res.transactionId },
+          data: { transactionId: txId },
         },
         trigger: null,
       });

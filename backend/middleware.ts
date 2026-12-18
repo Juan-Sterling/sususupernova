@@ -5,7 +5,7 @@ function getCorsHeaders(request: NextRequest): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-app-key, x-device-id',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { advanceBillingDate } from '@/lib/dates';
 import { getAdminDb, verifyUserRequest } from '@/lib/firebase-admin';
 import { getGeminiModel } from '@/lib/gemini';
+import { verifyGuestRequest } from '@/lib/guest-auth';
 import { handleRouteError, jsonError } from '@/lib/http';
 import { withGeminiRetry } from '@/lib/retry';
 import {
@@ -32,7 +33,7 @@ const extractedNotificationSchema = z.object({
   category: z
     .string()
     .describe(
-      'Kategori: Food & Drink, Transport, Bills, Shopping, Entertainment, Subscriptions, Salary, atau Other.'
+      'Kategori pengeluaran (Food & Drink, Transport, Bills, Shopping, Entertainment, Subscriptions, Other) atau pemasukan (Salary, Transfer Masuk, Freelance, Cashback, Refund, Lainnya).'
     ),
   payment_method: z
     .string()
@@ -54,7 +55,15 @@ function inferPaymentMethod(packageName: string, text: string): string {
 
 export async function POST(request: Request) {
   try {
-    await verifyUserRequest(request);
+    const hasBearer = Boolean(request.headers.get('authorization')?.startsWith('Bearer '));
+    let isGuest = false;
+
+    if (hasBearer) {
+      await verifyUserRequest(request);
+    } else {
+      verifyGuestRequest(request, { consumeQuota: false });
+      isGuest = true;
+    }
 
     if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim()) {
       return jsonError(
@@ -107,6 +116,14 @@ export async function POST(request: Request) {
       ...extracted,
       payment_method: normalizedMethod,
     };
+
+    if (isGuest) {
+      return Response.json({
+        isTransaction: true,
+        status: 'pending',
+        extracted: normalizedExtracted,
+      });
+    }
 
     const db = getAdminDb();
 

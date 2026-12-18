@@ -4,8 +4,11 @@ import { StatusBar } from 'expo-status-bar';
 import React from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { BriefingModal } from '@/components/modals/BriefingModal';
+import { BudgetLimitModal } from '@/components/modals/BudgetLimitModal';
 import { CharacterStudioModal } from '@/components/modals/CharacterStudioModal';
 import { EditTransactionModal } from '@/components/modals/EditTransactionModal';
+import { ManageTeamsModal } from '@/components/modals/ManageTeamsModal';
+import { PdfExportModal } from '@/components/modals/PdfExportModal';
 import { ResearchDetailModal } from '@/components/modals/ResearchDetailModal';
 import { SportsDetailModal } from '@/components/modals/SportsDetailModal';
 import { QuickAddOfflineModal } from '@/components/offline/QuickAddOfflineModal';
@@ -23,6 +26,12 @@ function RootNavigator() {
     setStudioVisible,
     briefingVisible,
     setBriefingVisible,
+    pdfExportVisible,
+    setPdfExportVisible,
+    budgetLimitVisible,
+    setBudgetLimitVisible,
+    manageTeamsVisible,
+    setManageTeamsVisible,
     editingTransaction,
     setEditingTransaction,
     selectedResearch,
@@ -36,6 +45,7 @@ function RootNavigator() {
       <StatusBar style={isDark ? 'light' : 'dark'} backgroundColor={colors.bg.primary} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg.primary } }}>
         <Stack.Screen name="index" />
+        <Stack.Screen name="welcome" />
         <Stack.Screen name="login" />
         <Stack.Screen name="onboarding" />
         <Stack.Screen name="(tabs)" />
@@ -65,6 +75,18 @@ function RootNavigator() {
       <SportsDetailModal
         sports={selectedSports}
         onClose={() => setSelectedSports(null)}
+      />
+      <PdfExportModal
+        visible={pdfExportVisible}
+        onClose={() => setPdfExportVisible(false)}
+      />
+      <BudgetLimitModal
+        visible={budgetLimitVisible}
+        onClose={() => setBudgetLimitVisible(false)}
+      />
+      <ManageTeamsModal
+        visible={manageTeamsVisible}
+        onClose={() => setManageTeamsVisible(false)}
       />
     </>
   );

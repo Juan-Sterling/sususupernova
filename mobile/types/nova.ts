@@ -1,17 +1,49 @@
+export type AppMode = 'owner' | 'guest';
 export type PersonaTone = 'chic_energetic' | 'cool_swag' | 'casual_bestie';
 export type AvatarMood = 'cheerful' | 'thinking' | 'warning' | 'hype' | 'sleepy';
+export type ReportPeriod = 'daily' | 'weekly' | 'monthly' | 'custom';
 
-export type TransactionCategory =
+export type ExpenseCategory =
   | 'Food & Drink'
   | 'Transport'
   | 'Bills'
   | 'Shopping'
   | 'Entertainment'
   | 'Subscriptions'
-  | 'Salary'
   | 'Other';
 
+export type IncomeCategory =
+  | 'Salary'
+  | 'Transfer Masuk'
+  | 'Freelance'
+  | 'Cashback'
+  | 'Refund'
+  | 'Lainnya';
+
+export type TransactionCategory = ExpenseCategory | IncomeCategory;
+
+export const EXPENSE_CATEGORIES: ExpenseCategory[] = [
+  'Food & Drink',
+  'Transport',
+  'Bills',
+  'Shopping',
+  'Entertainment',
+  'Subscriptions',
+  'Other',
+];
+
+export const INCOME_CATEGORIES: IncomeCategory[] = [
+  'Salary',
+  'Transfer Masuk',
+  'Freelance',
+  'Cashback',
+  'Refund',
+  'Lainnya',
+];
+
 export type PaymentMethod = 'QRIS' | 'Cash' | 'Transfer' | 'E-Wallet';
+
+export const PAYMENT_METHODS: PaymentMethod[] = ['QRIS', 'Cash', 'Transfer', 'E-Wallet'];
 
 export interface Transaction {
   id: string;
@@ -65,6 +97,14 @@ export interface AgentPreferences {
   favorite_teams: Record<string, string[]>;
   monthly_budget_limit: number;
   morning_briefing_time: string;
+  pout_warning_enabled?: boolean;
+}
+
+export interface GuestQuotaState {
+  limit: number;
+  used: number;
+  remaining: number;
+  day: string;
 }
 
 export interface SportsMatch {
@@ -123,6 +163,7 @@ export type ToolCardPayload =
       subscriptions?: Subscription[];
       totalMonthlyFixedCost?: number;
       upcomingCount?: number;
+      deletedId?: string;
     }
   | {
       cardType: 'schedule';
@@ -130,6 +171,7 @@ export type ToolCardPayload =
       task?: TaskSchedule;
       tasks?: TaskSchedule[];
       conflicts?: Array<{ id: string; title: string; scheduled_at: string }>;
+      deletedId?: string;
     }
   | {
       cardType: 'research';

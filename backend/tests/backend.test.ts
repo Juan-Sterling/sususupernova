@@ -3,12 +3,13 @@ import test from 'node:test';
 import { Timestamp } from 'firebase-admin/firestore';
 import { createAgentTools } from '../lib/agent-tools';
 import { AuthError, verifyUserRequest } from '../lib/firebase-admin';
+import { GuestRateLimiter, verifyGuestRequest } from '../lib/guest-auth';
 import { isRateLimitError, withGeminiRetry } from '../lib/retry';
 import {
   mightBeTransactionNotification,
   sanitizeNotificationText,
 } from '../lib/sanitizer';
-import { buildSystemPrompt } from '../lib/system-prompt';
+import { buildGuestGuardrailPrompt, buildSystemPrompt } from '../lib/system-prompt';
 
 // Minimal in-memory Firestore mock for tool unit tests
 function createMockDb(seed: Record<string, Record<string, Record<string, unknown>>> = {}) {
@@ -281,4 +282,92 @@ test('Agent Tools execute log_transaction, manage_subscription, manage_task_sche
     nba: ['Lakers'],
     football: ['Arsenal'],
   });
+});
+
+test('Guest mode auth enforces x-app-key and per-device daily rate limit', () => {
+  const prevKey = process.env.GUEST_APP_KEY;
+  process.env.GUEST_APP_KEY = 'secret-guest-key';
+  const limiter = new GuestRateLimiter();
+
+  try {
+    const missingKeyReq = new Request('https://example.com/api/agent-action', {
+      method: 'POST',
+      headers: { 'x-device-id': 'device-abc-123' },
+    });
+    assert.throws(
+      () => verifyGuestRequest(missingKeyReq, { limiter }),
+      (err: unknown) => err instanceof AuthError && err.status === 401
+    );
+
+    const validReq = new Request('https://example.com/api/agent-action', {
+      method: 'POST',
+      headers: {
+        'x-app-key': 'secret-guest-key',
+        'x-device-id': 'device-abc-123',
+      },
+    });
+    const first = verifyGuestRequest(validReq, { limiter });
+    assert.equal(first.quota.used, 1);
+
+    const strictLimiter = new GuestRateLimiter();
+    strictLimiter.consume('device-xyz-999', 1);
+    assert.throws(
+      () => strictLimiter.consume('device-xyz-999', 1),
+      (err: unknown) => err instanceof AuthError && err.status === 429
+    );
+  } finally {
+    if (prevKey === undefined) {
+      delete process.env.GUEST_APP_KEY;
+    } else {
+      process.env.GUEST_APP_KEY = prevKey;
+    }
+  }
+});
+
+test('Guest mode tools execute statelessly without Firestore and buildGuestGuardrailPrompt includes guardrail', async () => {
+  const prompt = buildGuestGuardrailPrompt({
+    agentName: 'Nova',
+    personaTone: 'chic_energetic',
+  });
+  assert.match(prompt, /STRICT GUARDRAIL GUEST MODE/);
+
+  const tools = createAgentTools({
+    mode: 'guest',
+    guestContext: {
+      monthlySpent: 1850000,
+      monthlyBudgetLimit: 3000000,
+    },
+  });
+
+  const res = (await tools.log_transaction.execute!(
+    {
+      amount: 500000,
+      type: 'income',
+      category: 'Freelance',
+      payment_method: 'Transfer',
+      description: 'Transfer Masuk Freelance',
+      status: 'confirmed',
+    },
+    { toolCallId: 'guest-tx-1', messages: [] }
+  )) as {
+    success: boolean;
+    transaction: { type: string; category: string; amount: number };
+    budgetSummary: { monthlySpent: number };
+  };
+
+  assert.equal(res.success, true);
+  assert.equal(res.transaction.type, 'income');
+  assert.equal(res.transaction.category, 'Freelance');
+  assert.equal(res.budgetSummary.monthlySpent, 1850000);
+});
+
+test('mightBeTransactionNotification recognizes income transfer notifications', () => {
+  assert.equal(
+    mightBeTransactionNotification('myBCA', 'Transfer masuk Rp 250.000 berhasil diterima'),
+    true
+  );
+  assert.equal(
+    mightBeTransactionNotification('GoPay', 'Top up berhasil Rp 100.000'),
+    true
+  );
 });

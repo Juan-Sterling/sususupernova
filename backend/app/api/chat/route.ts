@@ -1,9 +1,4 @@
 import {
-  AssistantModelMessage,
-  ModelMessage,
-  UIMessage,
-  UserModelMessage,
-  convertToModelMessages,
   stepCountIs,
   streamText,
 } from 'ai';
@@ -13,12 +8,15 @@ import { getCurrentMonthStart } from '@/lib/dates';
 import { getAdminDb, verifyUserRequest } from '@/lib/firebase-admin';
 import { getGeminiModel } from '@/lib/gemini';
 import { handleRouteError, jsonError } from '@/lib/http';
+import {
+  MAX_IMAGE_BASE64_LENGTH,
+  attachReceiptImage,
+  toModelMessages,
+} from '@/lib/messages';
 import { isRateLimitError } from '@/lib/retry';
 import { AgentPreferences, buildSystemPrompt } from '@/lib/system-prompt';
 
 export const maxDuration = 60;
-
-const MAX_IMAGE_BASE64_LENGTH = 8 * 1024 * 1024; // ~6MB binary
 
 const chatRequestSchema = z.object({
   messages: z.array(z.any()).min(1, 'messages must contain at least one message'),
@@ -27,101 +25,6 @@ const chatRequestSchema = z.object({
   agentName: z.string().optional(),
   currentDateTime: z.string().optional(),
 });
-
-function parseBase64Image(raw: string): { data: string; mediaType: string } {
-  const match = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(raw.trim());
-  if (match) {
-    return {
-      mediaType: match[1],
-      data: match[2],
-    };
-  }
-  return {
-    mediaType: 'image/jpeg',
-    data: raw.trim(),
-  };
-}
-
-function isUIMessageArray(messages: unknown[]): messages is UIMessage[] {
-  return messages.some(
-    (m) => m && typeof m === 'object' && Array.isArray((m as { parts?: unknown }).parts)
-  );
-}
-
-function toModelMessages(
-  rawMessages: unknown[],
-  tools: ReturnType<typeof createAgentTools>
-): ModelMessage[] {
-  if (isUIMessageArray(rawMessages)) {
-    return convertToModelMessages(rawMessages, { tools });
-  }
-
-  return rawMessages
-    .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
-    .map((m): ModelMessage => {
-      const role =
-        m.role === 'assistant' || m.role === 'system' || m.role === 'user'
-          ? m.role
-          : 'user';
-      const content =
-        typeof m.content === 'string'
-          ? m.content
-          : Array.isArray(m.content)
-            ? m.content
-            : String(m.text ?? '');
-
-      if (role === 'system') {
-        return { role: 'system', content: typeof content === 'string' ? content : '' };
-      }
-      if (role === 'assistant') {
-        return {
-          role: 'assistant',
-          content: content as AssistantModelMessage['content'],
-        };
-      }
-      return {
-        role: 'user',
-        content: content as UserModelMessage['content'],
-      };
-    });
-}
-
-function attachReceiptImage(messages: ModelMessage[], imageBase64: string): ModelMessage[] {
-  const { data, mediaType } = parseBase64Image(imageBase64);
-  if (!data) return messages;
-
-  const updated = [...messages];
-  for (let i = updated.length - 1; i >= 0; i -= 1) {
-    const msg = updated[i];
-    if (msg.role === 'user') {
-      const existingParts = Array.isArray(msg.content)
-        ? msg.content
-        : [{ type: 'text' as const, text: String(msg.content || 'Tolong baca struk ini.') }];
-
-      updated[i] = {
-        role: 'user',
-        content: [
-          ...existingParts,
-          {
-            type: 'image' as const,
-            image: data,
-            mediaType,
-          },
-        ],
-      };
-      return updated;
-    }
-  }
-
-  updated.push({
-    role: 'user',
-    content: [
-      { type: 'text', text: 'Tolong ekstrak transaksi dari gambar struk ini.' },
-      { type: 'image', image: data, mediaType },
-    ],
-  });
-  return updated;
-}
 
 async function loadPromptContext() {
   const db = getAdminDb();

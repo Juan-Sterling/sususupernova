@@ -358,7 +358,9 @@ export async function addTransactionLocal(input: {
 
 export async function updateTransaction(
   id: string,
-  updates: Partial<Pick<Transaction, 'amount' | 'category' | 'payment_method' | 'description' | 'status'>>
+  updates: Partial<
+    Pick<Transaction, 'amount' | 'type' | 'category' | 'payment_method' | 'description' | 'status'>
+  >
 ) {
   const db = getDb();
   await updateDoc(doc(db, 'transactions', id), updates);

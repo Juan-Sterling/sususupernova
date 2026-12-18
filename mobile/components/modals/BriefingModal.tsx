@@ -5,8 +5,8 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CharacterAvatar } from '@/components/avatar/CharacterAvatar';
 import { ScheduleCard } from '@/components/cards/ScheduleCard';
-import { toggleTaskComplete } from '@/services/firebase';
 import { useNova } from '@/services/NovaContext';
+import { repoToggleTask } from '@/services/repository';
 import { useTheme } from '@/theme/ThemeContext';
 import { formatRupiah, radii, spacing, typography } from '@/theme/tokens';
 
@@ -19,6 +19,7 @@ interface BriefingModalProps {
 export function BriefingModal({ visible, onClose, onOpenChat }: BriefingModalProps) {
   const { colors } = useTheme();
   const {
+    appMode,
     preferences,
     tasks,
     pendingTransactions,
@@ -148,7 +149,7 @@ export function BriefingModal({ visible, onClose, onOpenChat }: BriefingModalPro
                 <ScheduleCard
                   key={task.id}
                   task={task}
-                  onToggle={(t) => toggleTaskComplete(t.id, !t.is_completed).catch(() => {})}
+                  onToggle={(t) => repoToggleTask(t.id, !t.is_completed, appMode).catch(() => {})}
                 />
               ))
             )}

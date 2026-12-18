@@ -10,30 +10,26 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { updateTransaction } from '@/services/firebase';
+import { useNova } from '@/services/NovaContext';
+import { repoUpdateTransaction } from '@/services/repository';
 import { useTheme } from '@/theme/ThemeContext';
 import { radii, spacing, typography } from '@/theme/tokens';
-import { PaymentMethod, Transaction, TransactionCategory } from '@/types/nova';
+import {
+  EXPENSE_CATEGORIES,
+  INCOME_CATEGORIES,
+  PAYMENT_METHODS,
+  Transaction,
+} from '@/types/nova';
 
 interface EditTransactionModalProps {
   transaction: Transaction | null;
   onClose: () => void;
 }
 
-const CATEGORIES: TransactionCategory[] = [
-  'Food & Drink',
-  'Transport',
-  'Bills',
-  'Shopping',
-  'Entertainment',
-  'Subscriptions',
-  'Other',
-];
-
-const PAYMENT_METHODS: PaymentMethod[] = ['QRIS', 'Cash', 'Transfer', 'E-Wallet'];
-
 export function EditTransactionModal({ transaction, onClose }: EditTransactionModalProps) {
   const { colors } = useTheme();
+  const { appMode } = useNova();
+  const [txType, setTxType] = useState<'expense' | 'income'>('expense');
   const [amountText, setAmountText] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('Food & Drink');
@@ -43,6 +39,7 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
 
   useEffect(() => {
     if (transaction) {
+      setTxType(transaction.type);
       setAmountText(String(transaction.amount));
       setDescription(transaction.description);
       setCategory(transaction.category);
@@ -50,6 +47,17 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
       setError(null);
     }
   }, [transaction]);
+
+  const categories = txType === 'income' ? INCOME_CATEGORIES : EXPENSE_CATEGORIES;
+
+  const handleTypeChange = (nextType: 'expense' | 'income') => {
+    setTxType(nextType);
+    const validList: string[] =
+      nextType === 'income' ? [...INCOME_CATEGORIES] : [...EXPENSE_CATEGORIES];
+    if (!validList.includes(category)) {
+      setCategory(nextType === 'income' ? 'Transfer Masuk' : 'Food & Drink');
+    }
+  };
 
   const handleSave = async () => {
     if (!transaction) return;
@@ -62,12 +70,17 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
     setSaving(true);
     setError(null);
     try {
-      await updateTransaction(transaction.id, {
-        amount: numeric,
-        description: description.trim() || transaction.description,
-        category,
-        payment_method: paymentMethod,
-      });
+      await repoUpdateTransaction(
+        transaction.id,
+        {
+          amount: numeric,
+          type: txType,
+          description: description.trim() || transaction.description,
+          category,
+          payment_method: paymentMethod,
+        },
+        appMode
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memperbarui transaksi.');
@@ -91,6 +104,41 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
         >
           <View style={[styles.handle, { backgroundColor: colors.border.control }]} />
           <Text style={[styles.title, { color: colors.text.primary }]}>Edit Transaksi</Text>
+
+          <View style={[styles.segmentWrap, { backgroundColor: colors.bg.elevated }]}>
+            {(
+              [
+                { id: 'expense', label: 'Pengeluaran' },
+                { id: 'income', label: 'Pemasukan' },
+              ] as const
+            ).map((opt) => {
+              const active = txType === opt.id;
+              return (
+                <Pressable
+                  key={opt.id}
+                  onPress={() => handleTypeChange(opt.id)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  style={[
+                    styles.segmentBtn,
+                    active && {
+                      backgroundColor:
+                        opt.id === 'expense' ? colors.accent.primary : colors.accent.secondaryBtn,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.segmentLabel,
+                      { color: active ? colors.text.onAccent : colors.text.secondary },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
 
           <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
             <View style={styles.fieldGroup}>
@@ -129,7 +177,7 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
             <View style={styles.fieldGroup}>
               <Text style={[styles.label, { color: colors.text.secondary }]}>Kategori</Text>
               <View style={styles.pillRow}>
-                {CATEGORIES.map((cat) => {
+                {categories.map((cat) => {
                   const active = category === cat;
                   return (
                     <Pressable
@@ -201,7 +249,7 @@ export function EditTransactionModal({ transaction, onClose }: EditTransactionMo
               </Pressable>
 
               <Pressable
-                onPress={handleSave}
+                onPress={() => void handleSave()}
                 disabled={saving}
                 accessibilityRole="button"
                 accessibilityLabel="Simpan Perubahan transaksi"
@@ -225,16 +273,14 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
     backgroundColor: 'rgba(0,0,0,0.6)',
   },
-  dismissArea: {
-    flex: 1,
-  },
+  dismissArea: { flex: 1 },
   sheet: {
     borderTopLeftRadius: radii.xl,
     borderTopRightRadius: radii.xl,
     borderTopWidth: 1,
     padding: spacing.lg,
     gap: spacing.md,
-    maxHeight: '85%',
+    maxHeight: '88%',
   },
   handle: {
     width: 40,
@@ -244,6 +290,23 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.heading1,
+  },
+  segmentWrap: {
+    flexDirection: 'row',
+    borderRadius: radii.md,
+    padding: 4,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentLabel: {
+    ...typography.caption,
+    fontWeight: '700',
   },
   form: {
     gap: spacing.md,

@@ -24,15 +24,28 @@ import {
   subscribeSubscriptions,
   subscribeTasksSchedules,
 } from './firebase';
+import { guestInsertTransaction, loadGuestSnapshot } from './guest-sqlite';
+import {
+  getGuestQuotaState,
+  hydrateStoredAppMode,
+  setStoredAppMode,
+  setStoredOnboardingCompleted,
+} from './mmkv';
 import {
   attachNotificationActionListener,
   configureNotificationActions,
   scheduleSubscriptionReminders,
 } from './notification';
+import {
+  resetAllGuestLocalState,
+  subscribeGuestDataChanges,
+} from './repository';
 import { flushOfflineNotifications, getQueuedNotifications } from './sync-queue';
 import {
   AgentPreferences,
+  AppMode,
   AvatarMood,
+  GuestQuotaState,
   KnowledgeVaultItem,
   SportsUpdatePayload,
   Subscription,
@@ -41,6 +54,13 @@ import {
 } from '@/types/nova';
 
 interface NovaContextValue {
+  appMode: AppMode | null;
+  modeLoading: boolean;
+  selectAppMode: (mode: AppMode | null) => void;
+  resetGuestSession: () => Promise<void>;
+  guestQuota: GuestQuotaState;
+  refreshGuestQuota: () => void;
+
   user: User | null;
   authLoading: boolean;
   authError: string | null;
@@ -62,6 +82,9 @@ interface NovaContextValue {
   dataError: string | null;
 
   monthlySpent: number;
+  monthlyIncome: number;
+  netCashflow: number;
+  remainingBudget: number;
   budgetUsagePercent: number;
   upcomingBillsTotal: number;
   upcomingBillsCount: number;
@@ -72,6 +95,12 @@ interface NovaContextValue {
   setStudioVisible: (v: boolean) => void;
   briefingVisible: boolean;
   setBriefingVisible: (v: boolean) => void;
+  pdfExportVisible: boolean;
+  setPdfExportVisible: (v: boolean) => void;
+  budgetLimitVisible: boolean;
+  setBudgetLimitVisible: (v: boolean) => void;
+  manageTeamsVisible: boolean;
+  setManageTeamsVisible: (v: boolean) => void;
   editingTransaction: Transaction | null;
   setEditingTransaction: (tx: Transaction | null) => void;
   selectedResearch: KnowledgeVaultItem | null;
@@ -86,6 +115,10 @@ const NovaContext = createContext<NovaContextValue | null>(null);
 
 export function NovaProvider({ children }: { children: React.ReactNode }) {
   const configured = isFirebaseConfigured();
+  const [appMode, setAppModeState] = useState<AppMode | null>(null);
+  const [modeLoading, setModeLoading] = useState<boolean>(true);
+  const [guestQuota, setGuestQuota] = useState<GuestQuotaState>(() => getGuestQuotaState());
+
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(configured);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -101,7 +134,10 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [tasks, setTasks] = useState<TaskSchedule[]>([]);
   const [vaultItems, setVaultItems] = useState<KnowledgeVaultItem[]>([]);
-  const [preferences, setPreferences] = useState<AgentPreferences>(DEFAULT_PREFERENCES);
+  const [preferences, setPreferences] = useState<AgentPreferences>({
+    ...DEFAULT_PREFERENCES,
+    pout_warning_enabled: true,
+  });
   const [txPendingWrites, setTxPendingWrites] = useState<boolean>(false);
   const [taskPendingWrites, setTaskPendingWrites] = useState<boolean>(false);
   const [dataLoading, setDataLoading] = useState<boolean>(false);
@@ -110,39 +146,87 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
   const [quickAddVisible, setQuickAddVisible] = useState(false);
   const [studioVisible, setStudioVisible] = useState(false);
   const [briefingVisible, setBriefingVisible] = useState(false);
+  const [pdfExportVisible, setPdfExportVisible] = useState(false);
+  const [budgetLimitVisible, setBudgetLimitVisible] = useState(false);
+  const [manageTeamsVisible, setManageTeamsVisible] = useState(false);
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [selectedResearch, setSelectedResearch] = useState<KnowledgeVaultItem | null>(null);
   const [selectedSports, setSelectedSports] = useState<SportsUpdatePayload | null>(null);
 
+  useEffect(() => {
+    hydrateStoredAppMode()
+      .then((savedMode) => {
+        setAppModeState(savedMode);
+      })
+      .finally(() => setModeLoading(false));
+  }, []);
+
+  const selectAppMode = useCallback((nextMode: AppMode | null) => {
+    setStoredAppMode(nextMode);
+    setAppModeState(nextMode);
+  }, []);
+
+  const refreshGuestQuota = useCallback(() => {
+    setGuestQuota(getGuestQuotaState());
+  }, []);
+
+  const resetGuestSession = useCallback(async () => {
+    await resetAllGuestLocalState();
+    setStoredOnboardingCompleted(false);
+    setTransactions([]);
+    setPendingTransactions([]);
+    setSubscriptions([]);
+    setTasks([]);
+    setVaultItems([]);
+    setPreferences({ ...DEFAULT_PREFERENCES, pout_warning_enabled: true });
+    setGuestQuota(getGuestQuotaState());
+    setAppModeState(null);
+  }, []);
+
   const flushQueue = useCallback(async () => {
     const queued = await getQueuedNotifications();
     setQueuedCount(queued.length);
-    if (queued.length === 0 || !isConnected || !user) return;
+    if (queued.length === 0 || !isConnected || !appMode) return;
+    if (appMode === 'owner' && !user) return;
 
     setIsSyncing(true);
     try {
       const res = await flushOfflineNotifications(async (item) => {
-        await sendParseNotificationToBackend({
-          packageName: item.packageName,
-          title: item.title,
-          sanitizedText: item.sanitizedText,
-          timestamp: item.timestamp,
-        });
+        const parsed = await sendParseNotificationToBackend(
+          {
+            packageName: item.packageName,
+            title: item.title,
+            sanitizedText: item.sanitizedText,
+            timestamp: item.timestamp,
+          },
+          appMode
+        );
+
+        if (appMode === 'guest' && parsed.isTransaction && parsed.extracted) {
+          await guestInsertTransaction({
+            amount: parsed.extracted.amount,
+            type: parsed.extracted.type ?? 'expense',
+            category: parsed.extracted.category,
+            payment_method: parsed.extracted.payment_method,
+            description: parsed.extracted.description,
+            status: 'pending',
+            raw_notification: item.sanitizedText,
+            created_at: new Date(item.timestamp).toISOString(),
+          });
+        }
       });
       setQueuedCount(res.remaining);
     } finally {
       setIsSyncing(false);
     }
-  }, [isConnected, user]);
+  }, [isConnected, appMode, user]);
 
-  // Notification actions setup
   useEffect(() => {
     configureNotificationActions().catch(() => {});
     const sub = attachNotificationActionListener();
     return () => sub.remove();
   }, []);
 
-  // Auth listener with single-owner enforcement
   useEffect(() => {
     if (!configured) {
       setAuthLoading(false);
@@ -170,7 +254,6 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
     return unsub;
   }, [configured]);
 
-  // Connectivity listener + auto-flush offline notification queue
   useEffect(() => {
     const unsub = NetInfo.addEventListener((state) => {
       const online = Boolean(state.isConnected && state.isInternetReachable !== false);
@@ -180,12 +263,11 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (isConnected && user) {
+    if (isConnected && (appMode === 'guest' || (appMode === 'owner' && user))) {
       flushQueue().catch(() => {});
     }
-  }, [isConnected, user, flushQueue]);
+  }, [isConnected, appMode, user, flushQueue]);
 
-  // AppState listener to detach Firestore real-time listeners in background (One UI battery saver)
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
       setAppActive(nextState === 'active');
@@ -193,9 +275,47 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
     return () => sub.remove();
   }, []);
 
-  // Scoped Firestore listeners
+  // Guest Mode: local SQLite/MMKV snapshot + reactive change listener
   useEffect(() => {
-    if (!configured || !user || !appActive) {
+    if (appMode !== 'guest') return;
+
+    let active = true;
+    const reload = async () => {
+      setDataLoading(true);
+      try {
+        const snap = await loadGuestSnapshot();
+        if (!active) return;
+        setTransactions(snap.transactions);
+        setPendingTransactions(snap.pendingTransactions);
+        setSubscriptions(snap.subscriptions);
+        setTasks(snap.tasks);
+        setVaultItems(snap.vaultItems);
+        setPreferences(snap.preferences);
+        setDataError(null);
+        scheduleSubscriptionReminders(snap.subscriptions).catch(() => {});
+      } catch (err) {
+        if (active) {
+          setDataError(err instanceof Error ? err.message : 'Gagal memuat database lokal.');
+        }
+      } finally {
+        if (active) setDataLoading(false);
+      }
+    };
+
+    void reload();
+    const unsub = subscribeGuestDataChanges(() => {
+      void reload();
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [appMode]);
+
+  // Owner Mode: scoped Firestore real-time listeners (detached in background)
+  useEffect(() => {
+    if (appMode !== 'owner' || !configured || !user || !appActive) {
       return;
     }
 
@@ -236,15 +356,30 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
       unsubVault();
       unsubPrefs();
     };
-  }, [configured, user, appActive]);
+  }, [appMode, configured, user, appActive]);
 
-  const monthlySpent = useMemo(
-    () =>
-      transactions
-        .filter((t) => t.status === 'confirmed' && t.type === 'expense')
-        .reduce((acc, t) => acc + t.amount, 0),
-    [transactions]
-  );
+  const { monthlySpent, monthlyIncome } = useMemo(() => {
+    const now = new Date();
+    const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    let spent = 0;
+    let income = 0;
+
+    for (const tx of transactions) {
+      if (tx.status !== 'confirmed') continue;
+      const ms = new Date(tx.created_at).getTime();
+      if (!Number.isNaN(ms) && ms < monthStartMs) continue;
+      if (tx.type === 'income') {
+        income += tx.amount;
+      } else {
+        spent += tx.amount;
+      }
+    }
+
+    return { monthlySpent: spent, monthlyIncome: income };
+  }, [transactions]);
+
+  const netCashflow = monthlyIncome - monthlySpent;
+  const remainingBudget = Math.max(0, (preferences.monthly_budget_limit || 0) - monthlySpent);
 
   const budgetUsagePercent = useMemo(() => {
     if (!preferences.monthly_budget_limit || preferences.monthly_budget_limit <= 0) return 0;
@@ -274,19 +409,34 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
   const avatarMood: AvatarMood = useMemo(() => {
     if (!isConnected) return 'sleepy';
     if (isThinking) return 'thinking';
-    if (budgetUsagePercent >= 80 || hasUrgentBill) return 'warning';
+    const warnBudget = preferences.pout_warning_enabled !== false && budgetUsagePercent >= 80;
+    if (warnBudget || hasUrgentBill) return 'warning';
     if (tasks.length > 0 && tasks.every((t) => t.is_completed)) return 'hype';
     return 'cheerful';
-  }, [isConnected, isThinking, budgetUsagePercent, hasUrgentBill, tasks]);
+  }, [
+    isConnected,
+    isThinking,
+    preferences.pout_warning_enabled,
+    budgetUsagePercent,
+    hasUrgentBill,
+    tasks,
+  ]);
 
   const pendingSyncCount = useMemo(() => {
+    if (appMode === 'guest') return queuedCount;
     const localTx = transactions.filter((t) => t.pendingSync).length;
     const localTasks = tasks.filter((t) => t.pendingSync).length;
     return queuedCount + localTx + localTasks;
-  }, [queuedCount, transactions, tasks]);
+  }, [appMode, queuedCount, transactions, tasks]);
 
   const value = useMemo<NovaContextValue>(
     () => ({
+      appMode,
+      modeLoading,
+      selectAppMode,
+      resetGuestSession,
+      guestQuota,
+      refreshGuestQuota,
       user,
       authLoading,
       authError,
@@ -306,6 +456,9 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
       dataLoading,
       dataError,
       monthlySpent,
+      monthlyIncome,
+      netCashflow,
+      remainingBudget,
       budgetUsagePercent,
       upcomingBillsTotal,
       upcomingBillsCount,
@@ -315,6 +468,12 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
       setStudioVisible,
       briefingVisible,
       setBriefingVisible,
+      pdfExportVisible,
+      setPdfExportVisible,
+      budgetLimitVisible,
+      setBudgetLimitVisible,
+      manageTeamsVisible,
+      setManageTeamsVisible,
       editingTransaction,
       setEditingTransaction,
       selectedResearch,
@@ -324,6 +483,12 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
       triggerManualSync: flushQueue,
     }),
     [
+      appMode,
+      modeLoading,
+      selectAppMode,
+      resetGuestSession,
+      guestQuota,
+      refreshGuestQuota,
       user,
       authLoading,
       authError,
@@ -344,12 +509,18 @@ export function NovaProvider({ children }: { children: React.ReactNode }) {
       dataLoading,
       dataError,
       monthlySpent,
+      monthlyIncome,
+      netCashflow,
+      remainingBudget,
       budgetUsagePercent,
       upcomingBillsTotal,
       upcomingBillsCount,
       quickAddVisible,
       studioVisible,
       briefingVisible,
+      pdfExportVisible,
+      budgetLimitVisible,
+      manageTeamsVisible,
       editingTransaction,
       selectedResearch,
       selectedSports,

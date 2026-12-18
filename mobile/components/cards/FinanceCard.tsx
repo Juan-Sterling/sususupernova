@@ -38,11 +38,30 @@ export function FinanceCard({
         <View
           style={[
             styles.statusPill,
-            { backgroundColor: colors.status.warningBg },
+            {
+              backgroundColor:
+                transaction.pendingSync || transaction.type === 'expense'
+                  ? colors.status.warningBg
+                  : colors.status.successBg,
+            },
           ]}
         >
-          <Text style={[styles.statusText, { color: colors.status.warningText }]}>
-            {transaction.pendingSync ? 'Menunggu Sync' : 'Pending QRIS'}
+          <Text
+            style={[
+              styles.statusText,
+              {
+                color:
+                  transaction.pendingSync || transaction.type === 'expense'
+                    ? colors.status.warningText
+                    : colors.status.successText,
+              },
+            ]}
+          >
+            {transaction.pendingSync
+              ? 'Menunggu Sync'
+              : transaction.type === 'income'
+                ? 'Pending Income • Belum masuk saldo'
+                : 'Pending Expense • Belum potong budget'}
           </Text>
         </View>
       )}

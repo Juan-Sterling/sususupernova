@@ -5,20 +5,24 @@ import { CharacterAvatar } from '@/components/avatar/CharacterAvatar';
 import { ScheduleCard } from '@/components/cards/ScheduleCard';
 import { BudgetGauge } from '@/components/common/BudgetGauge';
 import { ScenicHorizon } from '@/components/common/ScenicHorizon';
-import { toggleTaskComplete } from '@/services/firebase';
 import { useNova } from '@/services/NovaContext';
+import { repoToggleTask } from '@/services/repository';
 import { useTheme } from '@/theme/ThemeContext';
 import { formatRupiah, radii, spacing, typography } from '@/theme/tokens';
 
 export default function DashboardScreen() {
   const { colors } = useTheme();
   const {
+    appMode,
     isConnected,
     isSyncing,
     pendingSyncCount,
     avatarMood,
     preferences,
     monthlySpent,
+    monthlyIncome,
+    netCashflow,
+    remainingBudget,
     budgetUsagePercent,
     upcomingBillsTotal,
     upcomingBillsCount,
@@ -27,6 +31,9 @@ export default function DashboardScreen() {
     dataError,
     setQuickAddVisible,
     setStudioVisible,
+    setPdfExportVisible,
+    setBudgetLimitVisible,
+    setManageTeamsVisible,
     triggerManualSync,
   } = useNova();
 
@@ -34,7 +41,7 @@ export default function DashboardScreen() {
     month: 'long',
     year: 'numeric',
   });
-  const monthShort = new Date().toLocaleDateString('id-ID', { month: 'long' });
+  const monthShort = new Date().toLocaleDateString('id-ID', { month: 'short' });
   const favoriteSummary = Object.entries(preferences.favorite_teams ?? {})
     .flatMap(([, list]) => (Array.isArray(list) ? list : []))
     .join(', ');
@@ -58,9 +65,11 @@ export default function DashboardScreen() {
             >
               {isSyncing || pendingSyncCount > 0
                 ? `Syncing... Mengunggah ${pendingSyncCount} item lokal`
-                : isConnected
-                  ? `Sync: OK • ${currentMonthLabel}`
-                  : `Mode Offline • ${currentMonthLabel}`}
+                : appMode === 'guest'
+                  ? `Mode Lokal (SQLite) • ${currentMonthLabel}`
+                  : isConnected
+                    ? `Sync: OK • ${currentMonthLabel}`
+                    : `Mode Offline • ${currentMonthLabel}`}
             </Text>
           </View>
 
@@ -93,16 +102,14 @@ export default function DashboardScreen() {
             <Text style={[styles.syncBannerText, { color: colors.status.warningText }]}>
               Menyinkronkan {pendingSyncCount} item tertunda...
             </Text>
-            <Text style={[styles.syncCount, { color: colors.status.warningText }]}>
-              Ketuk Sync
-            </Text>
+            <Text style={[styles.syncCount, { color: colors.status.warningText }]}>Ketuk Sync</Text>
           </Pressable>
         )}
 
         {dataError && (
           <View style={[styles.errorCard, { backgroundColor: colors.status.dangerBg }]}>
             <Text style={[styles.errorText, { color: colors.status.dangerText }]}>
-              Gagal memuat data Firestore: {dataError}
+              Gagal memuat data: {dataError}
             </Text>
           </View>
         )}
@@ -114,12 +121,43 @@ export default function DashboardScreen() {
             { backgroundColor: colors.bg.surface, borderColor: colors.border.subtle },
           ]}
         >
-          <BudgetGauge percent={budgetUsagePercent} />
+          <View style={styles.gaugeCol}>
+            <BudgetGauge percent={budgetUsagePercent} />
+            <Pressable
+              onPress={() => setPdfExportVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Ekspor Laporan Keuangan PDF"
+              style={({ pressed }) => [
+                styles.pdfBtn,
+                { backgroundColor: colors.bg.elevated, borderColor: colors.border.control },
+                pressed && { opacity: 0.8 },
+              ]}
+            >
+              <Text style={[styles.pdfBtnText, { color: colors.text.primary }]}>Ekspor PDF</Text>
+            </Pressable>
+          </View>
 
           <View style={styles.budgetMeta}>
-            <Text style={[styles.caption, { color: colors.text.secondary }]}>
-              Budget {monthShort}
-            </Text>
+            <View style={styles.budgetTopRow}>
+              <Text style={[styles.caption, { color: colors.text.secondary }]}>
+                Pengeluaran {monthShort}
+              </Text>
+              <Pressable
+                onPress={() => setBudgetLimitVisible(true)}
+                accessibilityRole="button"
+                accessibilityLabel="Atur Batas Budget Bulanan"
+                style={({ pressed }) => [
+                  styles.aturBatasBtn,
+                  { backgroundColor: colors.bg.elevated, borderColor: colors.border.control },
+                  pressed && { opacity: 0.8 },
+                ]}
+              >
+                <Text style={[styles.aturBatasText, { color: colors.text.primary }]}>
+                  Atur Batas
+                </Text>
+              </Pressable>
+            </View>
+
             <Text style={[styles.budgetAmount, { color: colors.text.primary }]}>
               {formatRupiah(monthlySpent)}
             </Text>
@@ -135,6 +173,47 @@ export default function DashboardScreen() {
           </View>
         </View>
 
+        {/* Cashflow Summary Strip (Total Income, Net Cashflow, Sisa Budget) */}
+        <View
+          style={[
+            styles.cashflowStrip,
+            { backgroundColor: colors.bg.surface, borderColor: colors.border.subtle },
+          ]}
+        >
+          <View style={styles.cashflowCol}>
+            <Text style={[styles.cashflowLabel, { color: colors.text.secondary }]}>
+              Total Income
+            </Text>
+            <Text style={[styles.cashflowValue, { color: colors.status.successText }]}>
+              +{formatRupiah(monthlyIncome)}
+            </Text>
+          </View>
+
+          <View style={styles.cashflowCol}>
+            <Text style={[styles.cashflowLabel, { color: colors.text.secondary }]}>
+              Net Cashflow
+            </Text>
+            <Text
+              style={[
+                styles.cashflowValue,
+                { color: netCashflow >= 0 ? colors.text.primary : colors.status.dangerText },
+              ]}
+            >
+              {netCashflow >= 0 ? '+' : '-'}
+              {formatRupiah(Math.abs(netCashflow))}
+            </Text>
+          </View>
+
+          <View style={styles.cashflowCol}>
+            <Text style={[styles.cashflowLabel, { color: colors.text.secondary }]}>
+              Sisa Budget
+            </Text>
+            <Text style={[styles.cashflowValue, { color: colors.text.primary }]}>
+              {formatRupiah(remainingBudget)}
+            </Text>
+          </View>
+        </View>
+
         {/* Today's Schedule & Tasks */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
@@ -144,7 +223,7 @@ export default function DashboardScreen() {
             <Pressable
               onPress={() => setQuickAddVisible(true)}
               accessibilityRole="button"
-              accessibilityLabel="Tambah tugas atau pengeluaran offline"
+              accessibilityLabel="Tambah tugas atau transaksi offline"
               style={[styles.quickAddChip, { backgroundColor: colors.accent.primaryBg }]}
             >
               <Text style={[styles.quickAddChipText, { color: colors.accent.primaryText }]}>
@@ -162,7 +241,7 @@ export default function DashboardScreen() {
             >
               <ActivityIndicator size="small" color={colors.accent.secondary} />
               <Text style={[styles.caption, { color: colors.text.secondary }]}>
-                Memuat agenda dari Firestore...
+                Memuat agenda...
               </Text>
             </View>
           ) : tasks.length === 0 ? (
@@ -182,7 +261,9 @@ export default function DashboardScreen() {
                 <ScheduleCard
                   key={task.id}
                   task={task}
-                  onToggle={(t) => toggleTaskComplete(t.id, !t.is_completed).catch(() => {})}
+                  onToggle={(t) =>
+                    repoToggleTask(t.id, !t.is_completed, appMode).catch(() => {})
+                  }
                 />
               ))}
             </View>
@@ -191,15 +272,25 @@ export default function DashboardScreen() {
 
         {/* Favorite Teams */}
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { color: colors.text.primary }]}>
-            Tim Favorit & Skor
-          </Text>
-          <View
-            style={[
-              styles.sportsBox,
-              { backgroundColor: colors.hero.navy },
-            ]}
-          >
+          <View style={styles.sectionHeader}>
+            <Text style={[styles.sectionTitle, { color: colors.text.primary }]}>
+              Tim Favorit & Skor
+            </Text>
+            <Pressable
+              onPress={() => setManageTeamsVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Atur Tim Favorit"
+              style={({ pressed }) => [
+                styles.aturTimBtn,
+                { backgroundColor: colors.bg.surface, borderColor: colors.border.control },
+                pressed && { opacity: 0.8 },
+              ]}
+            >
+              <Text style={[styles.aturTimText, { color: colors.text.primary }]}>+ Atur Tim</Text>
+            </Pressable>
+          </View>
+
+          <View style={[styles.sportsBox, { backgroundColor: colors.hero.navy }]}>
             <Text style={styles.sportsTitle}>
               Tim Terpantau: {favoriteSummary || 'Belum diatur'}
             </Text>
@@ -238,7 +329,7 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: spacing.lg,
-    gap: spacing.xl,
+    gap: spacing.lg,
     paddingBottom: spacing.xxl,
   },
   syncBanner: {
@@ -274,9 +365,43 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     gap: spacing.lg,
   },
+  gaugeCol: {
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  pdfBtn: {
+    minHeight: 34,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pdfBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
   budgetMeta: {
     flex: 1,
     gap: 4,
+  },
+  budgetTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.xs,
+  },
+  aturBatasBtn: {
+    minHeight: 32,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  aturBatasText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   caption: {
     ...typography.caption,
@@ -294,6 +419,26 @@ const styles = StyleSheet.create({
   upcomingText: {
     fontSize: 11,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  cashflowStrip: {
+    flexDirection: 'row',
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  cashflowCol: {
+    flex: 1,
+    gap: 2,
+  },
+  cashflowLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+  },
+  cashflowValue: {
+    fontSize: 13,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   section: {
@@ -315,6 +460,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   quickAddChipText: {
+    ...typography.caption,
+    fontWeight: '700',
+  },
+  aturTimBtn: {
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    justifyContent: 'center',
+  },
+  aturTimText: {
     ...typography.caption,
     fontWeight: '700',
   },

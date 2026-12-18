@@ -1,8 +1,20 @@
 import * as ImageManipulator from 'expo-image-manipulator';
 import { getFreshIdToken } from './firebase';
-import { ChatMessage, PersonaTone, ToolCardPayload } from '@/types/nova';
+import { getOrCreateGuestDeviceId, saveGuestQuotaState } from './mmkv';
+import {
+  AgentPreferences,
+  AppMode,
+  ChatMessage,
+  GuestQuotaState,
+  KnowledgeVaultItem,
+  PersonaTone,
+  Subscription,
+  TaskSchedule,
+  ToolCardPayload,
+} from '@/types/nova';
 
 const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? '').replace(/\/+$/, '');
+const GUEST_APP_KEY = (process.env.EXPO_PUBLIC_GUEST_APP_KEY ?? '').trim();
 
 export class ApiRateLimitError extends Error {
   constructor(message: string) {
@@ -16,7 +28,7 @@ export function isBackendConfigured(): boolean {
 }
 
 /**
- * Compress receipt image locally to max width 1024px, JPEG 0.7 before sending to Gemini Vision.
+ * Compress receipt image locally to max width 1024px, JPEG 0.7 before sending to vision model.
  */
 export async function compressReceiptImage(uri: string): Promise<{
   uri: string;
@@ -70,7 +82,11 @@ function consumeSseBuffer(
       if (parsed.type === 'text-delta') {
         const text = parsed.delta ?? parsed.textDelta ?? '';
         if (text) callbacks.onText(text);
-      } else if (parsed.type === 'tool-output-available' && parsed.output && typeof parsed.output === 'object') {
+      } else if (
+        parsed.type === 'tool-output-available' &&
+        parsed.output &&
+        typeof parsed.output === 'object'
+      ) {
         const out = parsed.output as ToolCardPayload;
         if ('cardType' in out) {
           callbacks.onCard(out);
@@ -175,18 +191,103 @@ export async function sendChatToBackend(params: {
   return { text: accumulatedText.trim(), cards };
 }
 
-export async function sendParseNotificationToBackend(payload: {
-  packageName: string;
-  title: string;
-  sanitizedText: string;
-  timestamp: number;
+export async function sendGuestActionToBackend(params: {
+  messages: ChatMessage[];
+  imageBase64?: string;
+  preferences: AgentPreferences;
+  monthlySpent: number;
+  pendingTransactionsCount: number;
+  subscriptions: Subscription[];
+  tasks: TaskSchedule[];
+  vaultItems: KnowledgeVaultItem[];
 }): Promise<{
+  text: string;
+  cards: ToolCardPayload[];
+  blockedByGuardrail: boolean;
+  quota?: GuestQuotaState;
+}> {
+  if (!API_URL) {
+    throw new Error('EXPO_PUBLIC_API_URL belum dikonfigurasi di .env.');
+  }
+
+  const deviceId = getOrCreateGuestDeviceId();
+  const response = await fetch(`${API_URL}/api/agent-action`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-app-key': GUEST_APP_KEY,
+      'x-device-id': deviceId,
+    },
+    body: JSON.stringify({
+      messages: params.messages.map((m) => ({
+        role: m.role,
+        content: m.text,
+      })),
+      deviceId,
+      imageBase64: params.imageBase64,
+      personaTone: params.preferences.persona_tone,
+      agentName: params.preferences.agent_name,
+      currentDateTime: new Date().toISOString(),
+      localContext: {
+        monthlySpent: params.monthlySpent,
+        monthlyBudgetLimit: params.preferences.monthly_budget_limit,
+        pendingTransactionsCount: params.pendingTransactionsCount,
+        userGreeting: params.preferences.user_greeting,
+        favoriteTeams: params.preferences.favorite_teams,
+        morningBriefingTime: params.preferences.morning_briefing_time,
+        subscriptions: params.subscriptions,
+        tasks: params.tasks,
+        vaultItems: params.vaultItems,
+      },
+    }),
+  });
+
+  if (response.status === 429) {
+    throw new ApiRateLimitError(
+      'Kuota AI harian Guest Mode penuh (Error 429). Gunakan + Catat Offline untuk input lokal.'
+    );
+  }
+
+  if (!response.ok) {
+    const errorBody = await response.text().catch(() => '');
+    throw new Error(errorBody || `Server mengembalikan status ${response.status}`);
+  }
+
+  const data = (await response.json()) as {
+    text: string;
+    cards: ToolCardPayload[];
+    blockedByGuardrail?: boolean;
+    quota?: GuestQuotaState;
+  };
+
+  if (data.quota) {
+    saveGuestQuotaState(data.quota);
+  }
+
+  return {
+    text: data.text ?? '',
+    cards: Array.isArray(data.cards) ? data.cards : [],
+    blockedByGuardrail: Boolean(data.blockedByGuardrail),
+    quota: data.quota,
+  };
+}
+
+export async function sendParseNotificationToBackend(
+  payload: {
+    packageName: string;
+    title: string;
+    sanitizedText: string;
+    timestamp: number;
+  },
+  mode: AppMode = 'owner'
+): Promise<{
   isTransaction: boolean;
   status: 'pending' | 'confirmed' | 'duplicate' | 'ignored';
   transactionId?: string;
   autoMatchedSubscription?: string;
   extracted?: {
     amount: number;
+    type: 'expense' | 'income';
     description: string;
     payment_method: string;
     category: string;
@@ -196,13 +297,21 @@ export async function sendParseNotificationToBackend(payload: {
     throw new Error('EXPO_PUBLIC_API_URL belum dikonfigurasi.');
   }
 
-  const token = await getFreshIdToken();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+
+  if (mode === 'guest') {
+    headers['x-app-key'] = GUEST_APP_KEY;
+    headers['x-device-id'] = getOrCreateGuestDeviceId();
+  } else {
+    const token = await getFreshIdToken();
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const response = await fetch(`${API_URL}/api/parse-notification`, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
+    headers,
     body: JSON.stringify(payload),
   });
 

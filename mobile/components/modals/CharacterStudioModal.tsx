@@ -14,8 +14,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CharacterAvatar } from '@/components/avatar/CharacterAvatar';
-import { savePreferences } from '@/services/firebase';
 import { useNova } from '@/services/NovaContext';
+import { repoSavePreferences } from '@/services/repository';
 import { useTheme } from '@/theme/ThemeContext';
 import { radii, spacing, typography } from '@/theme/tokens';
 import { PersonaTone } from '@/types/nova';
@@ -27,7 +27,7 @@ interface CharacterStudioModalProps {
 
 export function CharacterStudioModal({ visible, onClose }: CharacterStudioModalProps) {
   const { colors } = useTheme();
-  const { preferences } = useNova();
+  const { appMode, preferences } = useNova();
 
   const [agentName, setAgentName] = useState(preferences.agent_name);
   const [userGreeting, setUserGreeting] = useState(preferences.user_greeting);
@@ -67,14 +67,17 @@ export function CharacterStudioModal({ visible, onClose }: CharacterStudioModalP
     setError(null);
     try {
       const budgetLimit = Number(budgetText.replace(/[^\d]/g, '')) || 3000000;
-      await savePreferences({
-        agent_name: agentName.trim() || 'Nova',
-        user_greeting: userGreeting.trim() || 'Kak',
-        persona_tone: personaTone,
-        avatar_uri: avatarUri,
-        voice_enabled: voiceEnabled,
-        monthly_budget_limit: budgetLimit,
-      });
+      await repoSavePreferences(
+        {
+          agent_name: agentName.trim() || 'Nova',
+          user_greeting: userGreeting.trim() || 'Kak',
+          persona_tone: personaTone,
+          avatar_uri: avatarUri,
+          voice_enabled: voiceEnabled,
+          monthly_budget_limit: budgetLimit,
+        },
+        appMode
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan karakter.');

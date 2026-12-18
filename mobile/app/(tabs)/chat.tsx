@@ -23,12 +23,14 @@ import {
   ApiRateLimitError,
   compressReceiptImage,
   sendChatToBackend,
+  sendGuestActionToBackend,
 } from '@/services/api';
 import {
-  deleteTransaction,
-  toggleSubscriptionActive,
-  toggleTaskComplete,
-} from '@/services/firebase';
+  applyGuestToolCards,
+  repoDeleteTransaction,
+  repoToggleSubscription,
+  repoToggleTask,
+} from '@/services/repository';
 import { scheduleSubscriptionReminders } from '@/services/notification';
 import { useNova } from '@/services/NovaContext';
 import { useTheme } from '@/theme/ThemeContext';
@@ -44,11 +46,18 @@ function getToneShortLabel(tone: string): string {
 export default function ChatScreen() {
   const { colors, isDark, toggleTheme } = useTheme();
   const {
+    appMode,
+    guestQuota,
+    refreshGuestQuota,
     isConnected,
     isThinking,
     setIsThinking,
     avatarMood,
     preferences,
+    monthlySpent,
+    pendingTransactions,
+    tasks,
+    vaultItems,
     setQuickAddVisible,
     setBriefingVisible,
     setEditingTransaction,
@@ -145,38 +154,68 @@ export default function ChatScreen() {
     setIsThinking(true);
 
     try {
-      const response = await sendChatToBackend({
-        messages: historyForApi,
-        imageBase64: imageToSend,
-        personaTone: preferences.persona_tone,
-        agentName: preferences.agent_name,
-        onTextDelta: (accText) => {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantId ? { ...m, text: accText } : m))
-          );
-        },
-        onCard: (card: ToolCardPayload) => {
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantId
-                ? { ...m, cards: [...(m.cards ?? []), card] }
-                : m
-            )
-          );
-        },
-      });
+      if (appMode === 'guest') {
+        const guestResponse = await sendGuestActionToBackend({
+          messages: historyForApi,
+          imageBase64: imageToSend,
+          preferences,
+          monthlySpent,
+          pendingTransactionsCount: pendingTransactions.length,
+          subscriptions,
+          tasks,
+          vaultItems,
+        });
 
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId
-            ? {
-                ...m,
-                text: response.text || (response.cards.length > 0 ? 'Sudah diproses!' : m.text),
-                cards: response.cards.length > 0 ? response.cards : m.cards,
-              }
-            : m
-        )
-      );
+        await applyGuestToolCards(guestResponse.cards);
+        refreshGuestQuota();
+
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  text:
+                    guestResponse.text ||
+                    (guestResponse.cards.length > 0 ? 'Sudah dicatat di perangkat!' : m.text),
+                  cards: guestResponse.cards,
+                }
+              : m
+          )
+        );
+      } else {
+        const response = await sendChatToBackend({
+          messages: historyForApi,
+          imageBase64: imageToSend,
+          personaTone: preferences.persona_tone,
+          agentName: preferences.agent_name,
+          onTextDelta: (accText) => {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, text: accText } : m))
+            );
+          },
+          onCard: (card: ToolCardPayload) => {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, cards: [...(m.cards ?? []), card] }
+                  : m
+              )
+            );
+          },
+        });
+
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  text: response.text || (response.cards.length > 0 ? 'Sudah diproses!' : m.text),
+                  cards: response.cards.length > 0 ? response.cards : m.cards,
+                }
+              : m
+          )
+        );
+      }
     } catch (err) {
       if (err instanceof ApiRateLimitError) {
         setRateLimitError(err.message);
@@ -225,13 +264,29 @@ export default function ChatScreen() {
               numberOfLines={1}
             >
               {isConnected
-                ? 'Online • Siap bantu catat hari ini'
-                : 'Offline • Mode lokal aktif'}
+                ? appMode === 'guest'
+                  ? 'Online • Mode Lokal (SQLite)'
+                  : 'Online • Siap bantu catat hari ini'
+                : 'Offline • Fitur AI dikunci sementara'}
             </Text>
           </View>
         </View>
 
         <View style={styles.headerActions}>
+          <View
+            style={[
+              styles.modePill,
+              {
+                backgroundColor:
+                  appMode === 'guest' ? colors.status.successBg : colors.bg.surface,
+              },
+            ]}
+          >
+            <Text style={[styles.modePillText, { color: colors.status.successText }]}>
+              {appMode === 'guest' ? `Local • ${guestQuota.used}/${guestQuota.limit}` : 'Cloud'}
+            </Text>
+          </View>
+
           <Pressable
             onPress={() => setBriefingVisible(true)}
             accessibilityRole="button"
@@ -413,16 +468,16 @@ export default function ChatScreen() {
                       card={card}
                       onEditTransaction={(tx) => setEditingTransaction(tx)}
                       onDeleteTransaction={(tx) => {
-                        deleteTransaction(tx.id).catch(() => {});
+                        repoDeleteTransaction(tx.id, appMode).catch(() => {});
                       }}
                       onToggleSubscription={(sub, nextActive) => {
-                        toggleSubscriptionActive(sub.id, nextActive).catch(() => {});
+                        repoToggleSubscription(sub.id, nextActive, appMode).catch(() => {});
                       }}
                       onRemindSubscription={() => {
                         scheduleSubscriptionReminders(subscriptions).catch(() => {});
                       }}
                       onToggleTask={(task) => {
-                        toggleTaskComplete(task.id, !task.is_completed).catch(() => {});
+                        repoToggleTask(task.id, !task.is_completed, appMode).catch(() => {});
                       }}
                       onOpenResearch={(research) => setSelectedResearch(research)}
                       onOpenSports={(sports) => setSelectedSports(sports)}
@@ -589,7 +644,18 @@ const styles = StyleSheet.create({
   },
   headerActions: {
     flexDirection: 'row',
-    gap: spacing.sm,
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  modePill: {
+    borderRadius: radii.pill,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+  },
+  modePillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   iconBtn: {
     width: 44,
